@@ -720,7 +720,7 @@ export const registerAgents = (on: On): void => {
     ) => (
       <Button key={key} plain onPress={onPress}>
         <Text color={isOn ? accent : C.blue}>{isOn ? '■ ' : '▪ '}</Text>
-        <Text bold={isOn} dimColor={!isOn}>
+        <Text color={isOn ? accent : C.blue} bold={isOn}>
           {label}
         </Text>
       </Button>
@@ -737,9 +737,7 @@ export const registerAgents = (on: On): void => {
     const section = (title: string, hint: string, items: RenderChildren) => (
       <Box flexDirection="column" marginTop={1}>
         <Box flexDirection="row" columnGap={1}>
-          <Text color={accent} bold>
-            {`■ ${title}`}
-          </Text>
+          <Text dimColor>{`■ ${title}`}</Text>
           <Text dimColor>{hint}</Text>
         </Box>
         <Box flexDirection="row" columnGap={3} paddingLeft={2} flexWrap="wrap">
@@ -782,9 +780,7 @@ export const registerAgents = (on: On): void => {
             </Box>
           </Box>
           <Box flexDirection="row" columnGap={1} marginTop={1}>
-            <Text color={accent} bold>
-              ■ OPTIONS
-            </Text>
+            <Text dimColor>■ OPTIONS</Text>
             <Text dimColor>
               not needed: left as they are, it is a normal agent like the ones
               Claude starts
@@ -853,9 +849,7 @@ export const registerAgents = (on: On): void => {
           )}
           <Box flexDirection="column" marginTop={1}>
             <Box flexDirection="row" columnGap={1}>
-              <Text color={accent} bold>
-                ■ ALL AGENTS
-              </Text>
+              <Text dimColor>■ ALL AGENTS</Text>
               <Text dimColor>
                 {state.list.length === 0
                   ? 'none yet'
