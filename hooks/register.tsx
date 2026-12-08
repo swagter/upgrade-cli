@@ -1,5 +1,12 @@
 import { registerSetup } from './features/setup'
-import { guideKeys, welcome } from './features/guide'
+import {
+  AUTHOR_LINK,
+  guideKeys,
+  quickRows,
+  THANKS_WORDS,
+  welcomeLine,
+} from './features/guide'
+import { C } from './lib/format'
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
@@ -33,6 +40,7 @@ import { flagOption, setKeyboard, textOption } from './lib/format'
 import { getMachine } from './lib/os'
 import { loadPrefs } from './lib/prefs'
 import {
+  ACCENTS,
   getAccent,
   getButtonTint,
   hasFineGlyphs,
@@ -55,6 +63,9 @@ const usage = atom(
   },
   { shape: 'usage-2' },
 )
+
+// The welcome's row in the conversation.
+const WELCOME = 'welcome'
 
 // The choices made in the menu; the mascot is drawn by one of them.
 const prefs = atom(
@@ -110,11 +121,20 @@ export const register: Register = (on, options) => {
       $.ui.toast('Wispr Flow found. Run /mic switch to dictate with it.')
     }
 
-    // Said once, ever: who made this, and where to begin. It stays half a
-    // minute, and for as long as the pointer is over it.
+    // Said once, ever: who made this, and where to begin. It is a row of
+    // its own in the conversation, drawn below; where nothing draws such a
+    // row it is a toast, on one line, since a toast draws no line breaks.
     if ((await quietly($.store.get('welcomed'))) !== true) {
       await quietly($.store.set('welcomed', true))
-      $.ui.toast(welcome(guideKeys(options)), { timeoutMs: 30_000 })
+
+      const placed = await $.ui
+        .place({ id: WELCOME })
+        .then(row => row.isPlaced)
+        .catch(() => false)
+
+      if (!placed) {
+        $.ui.toast(welcomeLine(guideKeys(options)), { timeoutMs: 30_000 })
+      }
     }
 
     return started
@@ -183,6 +203,38 @@ export const register: Register = (on, options) => {
   registerFont(on)
   registerSkills(on, options)
   registerAsk(on, options)
+
+  // The welcome: the thanks in green, the link in orange, then the quick
+  // start, each key in the accent.
+  on('ui.render', { component: 'Placed' }, async ($, e, next) => {
+    if (e.props.plugin !== '1up' || e.props.id !== WELCOME) {
+      return next(e)
+    }
+
+    const { Box, Link, Text } = $.ui.resolve(e)
+    const rows = quickRows(guideKeys(options))
+    const wide = Math.max(...rows.map(row => row[0].length))
+
+    return (
+      <Box flexDirection="column" marginTop={1} marginBottom={1}>
+        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+          <Text color={C.green}>{THANKS_WORDS}</Text>
+          <Link href={AUTHOR_LINK}>
+            <Text color={ACCENTS.orange.main}>{AUTHOR_LINK}</Text>
+          </Link>
+        </Box>
+        <Box marginTop={1}>
+          <Text bold>Quick start</Text>
+        </Box>
+        {rows.map(([what, does]) => (
+          <Box flexDirection="row">
+            <Text color={getAccent()}>{what.padEnd(wide + 2)}</Text>
+            <Text>{does}</Text>
+          </Box>
+        ))}
+      </Box>
+    )
+  })
 
   // The mascot, beside the working line. The line itself is Claude Code's
   // own, passed on untouched.

@@ -13,6 +13,15 @@ export const C = {
   tintLight: '#E3E8EF',
 } as const
 
+// A text as one line, for a toast, which draws no line breaks: each break
+// becomes a dot between what it parted, and runs of spaces become one.
+export const oneLine = (text: string): string =>
+  text
+    .split(/\s*[\r\n]+\s*/)
+    .map(part => part.replace(/[\t ]+/g, ' ').trim())
+    .filter(part => part !== '')
+    .join(' · ')
+
 const LEVELS = '▁▂▃▄▅▆▇█'
 const CIRCLES = '○◔◑◕●'
 

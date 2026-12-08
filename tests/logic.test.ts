@@ -36,7 +36,8 @@ import { wholeRows } from '../hooks/lib/os'
 import { keyName, parseChord } from '../hooks/lib/format'
 import { typedCommand } from '../hooks/features/instant'
 import { placesFrom } from '../hooks/lib/os'
-import { quickStart, welcome } from '../hooks/features/guide'
+import { quickRows, quickStart, welcomeLine } from '../hooks/features/guide'
+import { oneLine } from '../hooks/lib/format'
 import { setupLink, setupSteps, setupText } from '../hooks/features/setup'
 import { bmpGrid } from '../hooks/lib/os'
 import { THANKS } from '../hooks/features/guide'
@@ -701,19 +702,30 @@ test('the Wispr Flow guide leads a Mac through both permissions, in order', () =
 })
 
 test('the welcome is the thanks, then a quick start with the keys in use', () => {
-  const said = welcome(guideKeys({ attachKey: 'alt+u', micKey: '', imageKey: '' }))
-  const lines = said.split('\n')
+  const keys = guideKeys({ attachKey: 'alt+u', micKey: '', imageKey: '' })
+  const lines = quickStart(keys)
+  const said = welcomeLine(keys)
 
-  expect(lines[0]).toBe(THANKS)
-  expect(lines[2]).toBe('Quick start')
-  expect(said).toContain('+ or alt+u')
-  expect(said).toContain('? or alt+g')
+  // One line: a toast draws no line breaks.
+  expect(said).not.toMatch(/[\r\n]/)
+  expect(said.startsWith(`${THANKS}. Quick start: `)).toBe(true)
+  expect(said).toContain('+ or alt+u: attach files')
+  expect(said).toContain('? or alt+g: the menu')
+  expect(said).not.toContain('copied picture')
+  expect(said.endsWith(' · /guide: everything else')).toBe(true)
   // A key turned off leaves its button, and no dangling "or".
   expect(lines.some(line => line.startsWith('mic  '))).toBe(true)
-  expect(said).not.toContain('copied picture')
+  expect(quickRows(keys).some(row => row[0] === 'mic')).toBe(true)
   expect(lines.at(-1)).toMatch(/^\/guide\s+everything else$/)
   // Short enough to read at a glance.
   expect(quickStart(guideKeys({})).length).toBe(6)
+})
+
+test('a text for a toast is one line', () => {
+  expect(oneLine('one\n\ntwo\r\n  three  ')).toBe('one · two · three')
+  expect(oneLine('a    b')).toBe('a b')
+  expect(oneLine('plain')).toBe('plain')
+  expect(oneLine('\n')).toBe('')
 })
 
 test('folders follow the machine: its variables first, the usual place last', () => {

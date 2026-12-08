@@ -132,6 +132,25 @@ test('the usage meter joins the labels at the right of that line', async $ => {
   await ui.unmount()
 })
 
+test('the welcome is a row of its own, the thanks and the link apart', async $ => {
+  const ui = await $.ui.mount({
+    plugin: '1up',
+    component: 'Placed',
+    surface: 'terminal',
+    props: { id: 'welcome', plugin: '1up' },
+  })
+
+  expect(
+    await ui.find({ type: 'Text', text: /^Thanks for installing 1UP by Jorg Cimperman$/ }),
+  ).toBeDefined()
+  expect(
+    await ui.find({ type: 'Text', text: /^https:\/\/x\.com\/jorgcimperman$/ }),
+  ).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Quick start$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^everything else$/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test("the mascot stands beside Claude Code's own working line", async $ => {
   const ui = await $.ui.mount({
     plugin: '1up',

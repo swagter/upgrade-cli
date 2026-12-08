@@ -18,6 +18,12 @@ ${FIGMA}` : INSTALL)
   process.exit(0)
 }
 
+// Color where the output is a terminal that takes it: the thanks green,
+// the link orange. `NO_COLOR` and a pipe get plain text.
+const hasColor = process.stdout.isTTY === true && !process.env.NO_COLOR
+const paint = (code, text) =>
+  hasColor ? `\u001b[${code}m${text}\u001b[0m` : text
+
 const run = (command, isShown = true) =>
   spawnSync(command, { shell: true, stdio: isShown ? 'inherit' : 'ignore' })
     .status === 0
@@ -74,7 +80,7 @@ if (run(INSTALL) || run(UPDATE)) {
     [
       '',
       ...(figma === '' ? [] : [figma, '']),
-      'Thanks for installing 1UP by Jorg Cimperman (https://x.com/jorgcimperman)',
+      `${paint('32', 'Thanks for installing 1UP by Jorg Cimperman')} (${paint('38;5;208', 'https://x.com/jorgcimperman')})`,
       '',
       'Quick start',
       ...rows.map(([what, does]) => `  ${what.padEnd(20)}${does}`),

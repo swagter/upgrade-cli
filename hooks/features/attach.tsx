@@ -17,6 +17,7 @@ import {
   numberOption,
   parseChord,
   textOption,
+  oneLine,
 } from '../lib/format'
 import { isShorteningAll, isTaggingLinks, setPrefs } from '../lib/prefs'
 import {
@@ -600,7 +601,9 @@ async function runNow(
   const text = answer?.text ?? ''
 
   if (text !== '') {
-    $.ui.toast(text.length > 1900 ? `${text.slice(0, 1900)}…` : text, {
+    const line = oneLine(text)
+
+    $.ui.toast(line.length > 1900 ? `${line.slice(0, 1900)}…` : line, {
       timeoutMs: 12_000,
     })
   }

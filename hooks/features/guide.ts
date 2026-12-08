@@ -7,9 +7,11 @@ import { keyLabel, numberOption, textOption } from '../lib/format'
 export const NAME = '1UP'
 export const TAGLINE = 'power-ups for Claude Code'
 const AUTHOR = 'Jorg Cimperman'
-const AUTHOR_LINK = 'https://x.com/jorgcimperman'
-// Said once, the first time the mod runs after it is installed.
-export const THANKS = `Thanks for installing ${NAME} by ${AUTHOR} (${AUTHOR_LINK})`
+export const AUTHOR_LINK = 'https://x.com/jorgcimperman'
+// Said once, the first time the mod runs after it is installed: the words,
+// and the words with the link after them.
+export const THANKS_WORDS = `Thanks for installing ${NAME} by ${AUTHOR}`
+export const THANKS = `${THANKS_WORDS} (${AUTHOR_LINK})`
 
 export type GuideKeys = {
   attach: string
@@ -193,11 +195,12 @@ export const guideKeys = (options: PluginOptions): GuideKeys => ({
 
 // The quick start said after the thanks: the few things worth knowing in
 // the first minute, each with the button and the key that does it.
-export const quickStart = (keys: GuideKeys): string[] => {
+export const quickRows = (keys: GuideKeys): [string, string][] => {
   const or = (button: string, key: string): string =>
     key === '' ? button : `${button} or ${keyLabel(key)}`
-  const rows: [string, string][] = [
-    [or('?', keys.menu), 'menu: every setting, and the guide'],
+
+  return [
+    [or('?', keys.menu), 'the menu, with every setting and the guide'],
     [or('+', keys.attach), 'attach files'],
     ...(keys.image === ''
       ? []
@@ -206,14 +209,21 @@ export const quickStart = (keys: GuideKeys): string[] => {
     ['paste a Figma link', 'it becomes a tag, [figma1]'],
     ['/guide', 'everything else'],
   ]
+}
+
+// The same as rows of text, what each does in one column.
+export const quickStart = (keys: GuideKeys): string[] => {
+  const rows = quickRows(keys)
   const wide = Math.max(...rows.map(row => row[0].length))
 
   return rows.map(([what, does]) => `${what.padEnd(wide + 2)}${does}`)
 }
 
-// What is said once, the first time the mod runs after it is installed.
-export const welcome = (keys: GuideKeys): string =>
-  [THANKS, '', 'Quick start', ...quickStart(keys)].join('\n')
+// The welcome as one line, for a toast: a toast draws no line breaks.
+export const welcomeLine = (keys: GuideKeys): string =>
+  `${THANKS}. Quick start: ${quickRows(keys)
+    .map(([what, does]) => `${what}: ${does}`)
+    .join(' · ')}`
 
 export async function startGuide($: EngineInterface): Promise<void> {
   await $.command.register({
