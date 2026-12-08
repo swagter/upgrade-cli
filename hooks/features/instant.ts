@@ -36,6 +36,13 @@ export const turnEnded = (agentId: string | undefined): void => {
 
 export const isTurnRunning = (): boolean => isBusy
 
+// The band above the prompt is told whether a turn runs each time it is
+// drawn. A mod that loads anew in the middle of a turn has heard no turn
+// begin, so it learns it from there.
+export const workingSeen = (isWorking: boolean): void => {
+  isBusy = isWorking
+}
+
 const OURS: readonly string[] = [
   'agents',
   'agent-tabs',

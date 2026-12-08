@@ -63,6 +63,10 @@ After you press Stop, Claude Code starts nothing a mod asks for until you send a
 
 In a field of the agents pane, `↑` and `↓` walk through what you wrote there earlier, as at the main prompt. A line that starts with `/` runs that Claude Code command: the pane suggests names as you type one, and shows what the command printed. Claude Code runs a command a mod asks for once it is idle, so one typed while Claude works waits for that. A picture attached to a task or a message shows as a preview.
 
+Under the task, **mode** sets how the next agent's permission asks are decided: `auto` (the default), `ask`, `accept edits` or `plan`; a press moves it on. An agent takes its mode from its definition, so for a mode other than the session's the pane starts its own General, Explore or Plan agent with that mode; any other kind keeps the session's. The modes that ask nothing and check nothing are not offered.
+
+What was said in a tab scrolls with the wheel, the newest at the bottom. The tabs of agents you started from the pane are kept in the mod's store with the end of their conversations, so after a restart or a crash they are back in the same folder, to read; a tab is kept until you close it. An agent of an earlier session can no longer be written to.
+
 ## Shortcuts
 
 | Key | What it does |

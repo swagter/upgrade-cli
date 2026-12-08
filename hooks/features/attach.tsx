@@ -47,7 +47,12 @@ import {
 } from '../lib/links'
 import { isPicture, THUMB_SIDE, thumbRows } from '../lib/thumb'
 import { agentsKey, openAgents } from './agents'
-import { isTurnRunning, runInstant, typedCommand } from './instant'
+import {
+  isTurnRunning,
+  runInstant,
+  typedCommand,
+  workingSeen,
+} from './instant'
 import { hasDraft, setTyping } from './look'
 import { dictate } from './mic'
 import { openMenu } from './menu'
@@ -955,6 +960,8 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
   // a chip for each attached file. The row is there in the fullscreen layout
   // while the window has the focus; away from it only the chips stay.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    workingSeen(e.props.isWorking)
+
     const files = await read($, attachments)
     // Read while drawing, so the mic button changes as listening starts
     // and ends.

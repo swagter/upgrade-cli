@@ -19,8 +19,13 @@ import {
 import { LINK_RULE } from '../hooks/features/rules'
 import {
   commandOf,
+  feedTail,
   fitTables,
   hintsFor,
+  MODES,
+  ownTypeName,
+  savedTab,
+  typeText,
   pastAdd,
   pastStep,
 } from '../hooks/features/agents'
@@ -1100,4 +1105,78 @@ test('a table too wide for the pane is written out row by row', () => {
 
   expect(fitTables(fenced, 4)).toBe(fenced)
   expect(fitTables('this | that\n---\nmore', 4)).toBe('this | that\n---\nmore')
+})
+
+test('a mode has a type of the pane for each kind it knows, read back as kind and mode', () => {
+  expect(MODES.map(([mode]) => mode)).toEqual([
+    'auto',
+    'default',
+    'acceptEdits',
+    'plan',
+  ])
+  expect(ownTypeName('general-purpose', 'auto')).toBe('pane-general-auto')
+  expect(ownTypeName('Explore', 'acceptEdits')).toBe('pane-explore-acceptedits')
+  // A kind of another plugin, or a mode not offered: started as it is.
+  expect(ownTypeName('lab:runner', 'auto')).toBeUndefined()
+  expect(ownTypeName('Plan', 'bypassPermissions')).toBeUndefined()
+
+  expect(typeText('1up:pane-explore-acceptedits')).toBe(
+    'Explore · accept edits mode',
+  )
+  expect(typeText('pane-general-default')).toBe('General · ask mode')
+  expect(typeText('Explore')).toBe('Explore')
+})
+
+test('an agent handing its answer back is no step it took', () => {
+  expect(
+    feedOf([
+      {
+        role: 'assistant',
+        text: 'Done.',
+        toolUses: [
+          { tool: 'SubagentHandback', input: { report: 'Done.' } },
+          { tool: 'Grep', input: { pattern: 'SELECT' } },
+        ],
+      },
+    ]),
+  ).toEqual(['aDone.', 't▸ Grep SELECT'])
+})
+
+test('a conversation is kept from its end, and a kept tab is read with care', () => {
+  expect(feedTail(['aaaa', 'bbbb', 'cc'], 6)).toEqual(['bbbb', 'cc'])
+  // The newest is kept however long it is.
+  expect(feedTail(['aaaa', 'bbbbbbbbbb'], 3)).toEqual(['bbbbbbbbbb'])
+  expect(feedTail([], 10)).toEqual([])
+
+  expect(savedTab(undefined)).toBeUndefined()
+  expect(savedTab({ row: { name: 'no id' } })).toBeUndefined()
+  expect(
+    savedTab({
+      row: { id: 'z9', name: 'Old agent', status: 'completed', tokens: 'many' },
+      task: 'Find it',
+      feed: ['uFind it', 7, 'aFound it.'],
+      cwd: '/work',
+      savedAt: 12,
+    }),
+  ).toEqual({
+    row: {
+      id: 'z9',
+      name: 'Old agent',
+      type: '',
+      status: 'completed',
+      label: '',
+      model: '',
+      effort: '',
+      startTime: 0,
+      tokens: 0,
+      window: 0,
+      cwd: '',
+    },
+    task: 'Find it',
+    effort: '',
+    feed: ['uFind it', 'aFound it.'],
+    answer: '',
+    cwd: '/work',
+    savedAt: 12,
+  })
 })

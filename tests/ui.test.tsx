@@ -461,6 +461,10 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   let status: 'running' | 'completed' = 'running'
 
   const clock = mock.clock(on)
+  // The session is in auto mode, as the next agent is to be: kinds as they are.
+  on('state.get', { plugin: 'engine', key: 'mode' }, () => ({
+    value: { value: 'auto', version: 1 },
+  }))
   on('agent.spawn', (_$, e) => {
     // The kit hands the spawn over as the Agent tool's own call spells it.
     const sent = e as unknown as Record<string, unknown>
@@ -632,6 +636,49 @@ test('a field of the agents pane runs a slash command and walks what was written
 
   await pane.press({ key: 'ran:close' })
   expect(await pane.find({ type: 'Markdown' })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('an agent in another mode than the session is started as a type of the pane', async ($, on) => {
+  const kinds: string[] = []
+  const specs: { name: string; mode: string }[] = []
+
+  on('state.get', { plugin: 'engine', key: 'mode' }, () => ({
+    value: { value: 'auto', version: 1 },
+  }))
+  on('agent.list', () => ({ value: [] }))
+  on('agent.register', (_$, e) => {
+    const spec = e as unknown as Record<string, unknown>
+
+    specs.push({
+      name: String(spec['name']),
+      mode: String(spec['permissionMode']),
+    })
+
+    return { value: { agent: `1up:${String(spec['name'])}` } }
+  })
+  on('agent.spawn', (_$, e) => {
+    const sent = e as unknown as Record<string, unknown>
+
+    kinds.push(String(sent['subagentType'] ?? sent['subagent_type']))
+
+    return { model: 'sample-model', agentId: 'b1' }
+  })
+
+  const pane = await $.ui.mount(AGENTS)
+
+  // Auto, as the session: the kind as it is, nothing registered.
+  expect(await pane.find({ key: 'set:mode' })).toBeDefined()
+  await pane.input({ key: 'task', text: 'Count the tests' })
+  expect(kinds).toEqual(['general-purpose'])
+  expect(specs).toEqual([])
+
+  // Auto to ask: the pane's own General, registered with that mode.
+  await pane.press({ key: 'tab:new' })
+  await pane.press({ key: 'set:mode' })
+  await pane.input({ key: 'task', text: 'Count them again' })
+  expect(specs).toEqual([{ name: 'pane-general-default', mode: 'default' }])
+  expect(kinds).toEqual(['general-purpose', '1up:pane-general-default'])
   await pane.unmount()
 })
 

@@ -35,9 +35,18 @@ const UNSEEN_MS = 30 * 60_000
 const ABOUT = 'Run several agents and watch each in its own tab'
 // How much of an agent's conversation its tab holds: the last messages,
 // each cut where it runs very long, and so many rows in all.
-const FEED_MESSAGES = 30
+const FEED_MESSAGES = 60
 const MESSAGE_ROWS = 80
-const FEED_ENTRIES = 160
+const FEED_ENTRIES = 300
+// One drawing draws so many characters at most, so a conversation is held
+// from its end back to well under that.
+const FEED_CHARS = 70_000
+// A tab is kept between sessions until it is closed: under this name and
+// its agent's id in the mod's store, the newest so many, each with the end
+// of its conversation.
+const SAVE_KEY = 'agent-tab:'
+const SAVED_MOST = 40
+const SAVED_CHARS = 60_000
 // What a task can carry along, and how many closed tabs are remembered.
 // More than any window has, so the dock is as wide as it may be.
 const DOCK_COLUMNS = 400
@@ -71,6 +80,7 @@ const agents = atom(
     kind: 'general-purpose',
     model: '',
     effort: '',
+    mode: 'auto',
     held: '',
     efforts: {},
     tasks: {},
@@ -301,6 +311,73 @@ export const fitTables = (text: string, width: number): string => {
   return out.join('\n')
 }
 
+// How an agent's permission asks are decided, and what the pane calls each.
+// Claude Code takes an agent's mode from its definition and from nowhere
+// else, so an agent that is to run in another mode than the session's is
+// started as a type the pane registers for it. The two modes that ask
+// nothing and check nothing are left out.
+export const MODES: readonly (readonly [string, string])[] = [
+  ['auto', 'auto'],
+  ['default', 'ask'],
+  ['acceptEdits', 'accept edits'],
+  ['plan', 'plan'],
+]
+
+const READ_ONLY = ['Edit', 'Write', 'NotebookEdit']
+
+// The kinds the pane has a type of its own for, when a mode asks for one.
+const OWN_KINDS: Record<
+  string,
+  { slug: string; label: string; description: string; prompt: string; isReadOnly: boolean }
+> = {
+  'general-purpose': {
+    slug: 'general',
+    label: 'General',
+    description: 'A general agent started from the 1UP agents pane.',
+    prompt:
+      'You are an agent working on one task for the person using Claude Code. Do what the task asks, completely, and nothing beyond it. Use your tools to look things up and to make the changes asked for; prefer changing a file that exists to creating a new one. When you are done, answer with a short report: what you did or found, with file paths where they matter, and anything left open.',
+    isReadOnly: false,
+  },
+  Explore: {
+    slug: 'explore',
+    label: 'Explore',
+    description: 'A read-only exploring agent started from the 1UP agents pane.',
+    prompt:
+      'You are a read-only agent that explores a codebase or other files to answer a question. Search and read; do not create, change or delete anything. Answer with what you found, with file paths and line numbers where they matter.',
+    isReadOnly: true,
+  },
+  Plan: {
+    slug: 'plan',
+    label: 'Plan',
+    description: 'A read-only planning agent started from the 1UP agents pane.',
+    prompt:
+      'You are a read-only agent that plans how to do a task. Explore what you need to, then answer with a plan in steps: the files to change, in what order, and the trade-offs. Do not create, change or delete anything.',
+    isReadOnly: true,
+  },
+}
+
+// The name of the pane's own type for a kind in a mode; undefined where it
+// has none, and the kind is started as it is.
+export const ownTypeName = (kind: string, mode: string): string | undefined => {
+  const own = OWN_KINDS[kind]
+
+  return own === undefined || !MODES.some(([one]) => one === mode)
+    ? undefined
+    : `pane-${own.slug}-${mode.toLowerCase()}`
+}
+
+// An agent's type as its tab says it: one of the pane's own reads as its
+// kind and its mode.
+export const typeText = (type: string): string => {
+  const found = /(?:^|:)pane-(general|explore|plan)-([a-z]+)$/.exec(type)
+  const own = Object.values(OWN_KINDS).find(one => one.slug === found?.[1])
+  const mode = MODES.find(([one]) => one.toLowerCase() === found?.[2])
+
+  return own === undefined || mode === undefined
+    ? type
+    : `${own.label} · ${mode[1]} mode`
+}
+
 // The kinds Claude Code ships, in a word or two.
 const KIND_SHORT: Record<string, string> = {
   'general-purpose': 'General',
@@ -387,6 +464,88 @@ const firstLine = (text: string, most: number): string => {
   return line.length > most ? `${line.slice(0, most - 1)}…` : line
 }
 
+// The end of a conversation that fits in so many characters: whole
+// entries, the newest always kept.
+export const feedTail = (feed: readonly string[], most: number): string[] => {
+  const tail: string[] = []
+  let size = 0
+
+  for (const entry of [...feed].reverse()) {
+    size += entry.length
+
+    if (size > most && tail.length > 0) {
+      break
+    }
+
+    tail.unshift(entry)
+  }
+
+  return tail
+}
+
+// A tab as it is kept between sessions.
+export type SavedTab = {
+  row: AgentRow
+  task: string
+  effort: string
+  feed: string[]
+  answer: string
+  // The folder of the session it was started in: it comes back there only.
+  cwd: string
+  savedAt: number
+}
+
+const textOf = (value: unknown): string =>
+  typeof value === 'string' ? value : ''
+
+const countOf = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : 0
+
+// What the store holds under a tab's key, read with care: the store is a
+// file anybody can have changed. Undefined where it is no tab.
+export const savedTab = (value: unknown): SavedTab | undefined => {
+  if (typeof value !== 'object' || value === null) {
+    return undefined
+  }
+
+  const held: Record<string, unknown> = { ...value }
+  const row: Record<string, unknown> =
+    typeof held['row'] === 'object' && held['row'] !== null
+      ? { ...held['row'] }
+      : {}
+
+  if (textOf(row['id']) === '') {
+    return undefined
+  }
+
+  return {
+    row: {
+      id: textOf(row['id']),
+      name: textOf(row['name']),
+      type: textOf(row['type']),
+      status: textOf(row['status']),
+      label: '',
+      model: textOf(row['model']),
+      effort: textOf(row['effort']),
+      startTime: countOf(row['startTime']),
+      tokens: countOf(row['tokens']),
+      window: countOf(row['window']),
+      cwd: textOf(row['cwd']),
+    },
+    task: textOf(held['task']),
+    effort: textOf(held['effort']),
+    feed: Array.isArray(held['feed'])
+      ? held['feed'].filter((one): one is string => typeof one === 'string')
+      : [],
+    answer: textOf(held['answer']),
+    cwd: textOf(held['cwd']),
+    savedAt: countOf(held['savedAt']),
+  }
+}
+
+// Calls that are an agent handing its answer back, not a step it took.
+const PLUMBING: readonly string[] = ['SubagentHandback']
+
 // A tool call as one line: the tool, and the one thing that says what for.
 export const describeUse = (
   tool: string,
@@ -434,10 +593,12 @@ export const feedOf = (messages: readonly Said[]): string[] =>
       ...(message.text.trim() === ''
         ? []
         : [feedBlock(message.role === 'user' ? 'u' : 'a', message.text)]),
-      ...message.toolUses.map(
-        use =>
-          `t▸ ${describeUse(use.tool, use.input)}${use.isError === true ? '  ✗' : ''}`,
-      ),
+      ...message.toolUses
+        .filter(use => !PLUMBING.includes(use.tool))
+        .map(
+          use =>
+            `t▸ ${describeUse(use.tool, use.input)}${use.isError === true ? '  ✗' : ''}`,
+        ),
     ])
     .slice(-FEED_ENTRIES)
 
@@ -494,6 +655,143 @@ let steppedAt = 0
 let commands: string[] = []
 let commandsAt = 0
 let hasHints = false
+// What each command does, in the line the main prompt shows for it.
+const commandNotes = new Map<string, string>()
+// The pane's own agent types registered so far, by name.
+const registered = new Map<string, string>()
+// What is kept of each tab's conversation, as it was last saved or brought
+// back, and what each was saved as, so a tab is written only when it changed.
+const kept = new Map<string, { feed: string[]; answer: string }>()
+const savedAs = new Map<string, string>()
+let isRestored = false
+let folder: string | undefined
+
+// The folder this session runs in.
+async function folderOf($: EngineInterface): Promise<string> {
+  if (folder === undefined) {
+    try {
+      folder = await $.session.cwd()
+    } catch {
+      // A host with no such call: the folder is not known.
+      folder = ''
+    }
+  }
+
+  return folder
+}
+
+// Brings back the tabs kept from an earlier session in this folder: after a
+// restart or a crash they are there again, with what was said in them, until
+// they are closed. Past the newest so many, the oldest are let go.
+async function restoreTabs($: EngineInterface): Promise<void> {
+  isRestored = true
+
+  const here = await folderOf($)
+  const keys = (await $.store.keys().catch((): string[] => [])).filter(key =>
+    key.startsWith(SAVE_KEY),
+  )
+  const found: SavedTab[] = []
+
+  for (const key of keys) {
+    const tab = savedTab(await $.store.get(key).catch(() => undefined))
+
+    if (tab !== undefined) {
+      found.push(tab)
+    }
+  }
+
+  found.sort((a, b) => b.savedAt - a.savedAt)
+
+  for (const old of found.slice(SAVED_MOST)) {
+    await $.store.delete(`${SAVE_KEY}${old.row.id}`).catch(() => undefined)
+  }
+
+  const state = await read($, agents)
+  const back = found
+    .slice(0, SAVED_MOST)
+    .filter(
+      tab =>
+        // One kept with no folder told comes back wherever it is asked for.
+        (tab.cwd === here || tab.cwd === '') &&
+        !state.cleared.includes(tab.row.id),
+    )
+
+  if (back.length === 0) {
+    return
+  }
+
+  for (const tab of back) {
+    kept.set(tab.row.id, { feed: tab.feed, answer: tab.answer })
+
+    if (!seen.has(tab.row.id)) {
+      seen.set(tab.row.id, tab.row)
+    }
+  }
+
+  await update($, agents, now => ({
+    ...now,
+    tasks: {
+      ...Object.fromEntries(back.map(tab => [tab.row.id, tab.task])),
+      ...now.tasks,
+    },
+    efforts: {
+      ...Object.fromEntries(
+        back.filter(tab => tab.effort !== '').map(tab => [tab.row.id, tab.effort]),
+      ),
+      ...now.efforts,
+    },
+  }))
+}
+
+// Keeps the tabs of the agents started from the pane: each is written when
+// how it stands or what was said in it has changed. The conversation of the
+// tab on screen is the one just read; another keeps what was kept of it.
+async function saveTabs(
+  $: EngineInterface,
+  state: { tasks: Record<string, string>; efforts: Record<string, string> },
+  list: readonly AgentRow[],
+  shown: string,
+  feed: readonly string[],
+  answer: string,
+): Promise<void> {
+  const own = list.filter(row => state.tasks[row.id] !== undefined)
+
+  if (own.length === 0) {
+    return
+  }
+
+  const here = await folderOf($)
+  const savedAt = await $.clock.now().catch(() => 0)
+
+  for (const row of own) {
+    const had = kept.get(row.id)
+    const isShown = shown === row.id && feed.length > 0
+    const tabFeed = isShown ? feedTail(feed, SAVED_CHARS) : (had?.feed ?? [])
+    const tabAnswer = isShown
+      ? answer
+      : (answers.get(row.id) ?? had?.answer ?? '')
+    const sign = `${row.status}|${tabFeed.length}|${tabFeed.at(-1)?.length ?? 0}|${tabAnswer.length}`
+
+    if (savedAs.get(row.id) === sign) {
+      continue
+    }
+
+    savedAs.set(row.id, sign)
+    kept.set(row.id, { feed: tabFeed, answer: tabAnswer })
+
+    const tab: SavedTab = {
+      row: { ...row, label: '' },
+      task: state.tasks[row.id] ?? '',
+      effort: state.efforts[row.id] ?? '',
+      feed: tabFeed,
+      answer: tabAnswer,
+      cwd: here,
+      savedAt,
+    }
+
+    await $.store.set(`${SAVE_KEY}${row.id}`, tab).catch(() => undefined)
+  }
+}
 // A reload empties the maps above: the tabs kept in the state fill them again.
 let isSeeded = false
 
@@ -561,6 +859,10 @@ async function showBadge(
 
 // Looks at the agents again, and at the one whose tab is shown more closely.
 async function look($: EngineInterface): Promise<void> {
+  if (!isRestored) {
+    await restoreTabs($).catch(() => undefined)
+  }
+
   const before = await read($, agents)
 
   if (!isSeeded) {
@@ -650,12 +952,34 @@ async function look($: EngineInterface): Promise<void> {
       said.findLast(one => one.role === 'assistant' && one.text.trim() !== '')
         ?.text ?? ''
 
-    feed = feedOf(said)
-    answer = answers.get(shown.id) ?? (isActive(shown.status) ? '' : last)
+    const held = kept.get(shown.id)
 
-    // Its answer closes the conversation, where the messages do not hold it.
-    if (answer.trim() !== '' && answer.trim() !== last.trim()) {
-      feed = [...feed, feedBlock('a', answer)]
+    if (
+      said.length === 0 &&
+      held !== undefined &&
+      (held.feed.length > 0 || held.answer.trim() !== '')
+    ) {
+      // Nothing of it can be read in this session: what was kept of it.
+      const task = before.tasks[shown.id] ?? ''
+
+      answer = answers.get(shown.id) ?? held.answer
+      feed =
+        held.feed.length > 0
+          ? held.feed
+          : [
+              ...(task === '' ? [] : [feedBlock('u', task)]),
+              feedBlock('a', held.answer),
+            ]
+    } else {
+      feed = feedOf(said)
+      answer = answers.get(shown.id) ?? (isActive(shown.status) ? '' : last)
+
+      // Its answer closes the conversation, where the messages do not hold it.
+      if (answer.trim() !== '' && answer.trim() !== last.trim()) {
+        feed = [...feed, feedBlock('a', answer)]
+      }
+
+      feed = feedTail(feed, FEED_CHARS)
     }
   }
 
@@ -690,7 +1014,22 @@ async function look($: EngineInterface): Promise<void> {
     })
   }
 
-  await showBadge($, list, (await read($, agents)).unread)
+  const now = await read($, agents)
+
+  await showBadge($, list, now.unread)
+  await saveTabs($, now, list, shown?.id ?? '', feed, answer).catch(
+    () => undefined,
+  )
+
+  // Something new was said in the tab on screen: it shows, at the bottom.
+  if (
+    isOpen &&
+    shown !== undefined &&
+    before.tab === tab &&
+    feed.length > before.feed.length
+  ) {
+    await showEnd($)
+  }
 }
 
 function refresh($: EngineInterface): Promise<void> {
@@ -732,10 +1071,12 @@ async function say($: EngineInterface, note: string): Promise<void> {
 
 // Hands the keys back to the strip that switches tabs.
 async function focusKeys($: EngineInterface): Promise<void> {
+  lastFocus = KEYS
   await $.ui.focus({ requestId: PANE, key: KEYS }).catch(() => undefined)
 }
 
 async function focusTask($: EngineInterface): Promise<void> {
+  lastFocus = 'task'
   await $.ui.focus({ requestId: PANE, key: 'task' }).catch(() => undefined)
 }
 
@@ -782,6 +1123,7 @@ export async function agentsKey(
   } else if (sent.act === 'new') {
     await showTab($, NEW)
   } else if (sent.act === 'type') {
+    lastFocus = state.tab === NEW ? 'task' : 'tell'
     await $.ui
       .focus({ requestId: PANE, key: state.tab === NEW ? 'task' : 'tell' })
       .catch(() => undefined)
@@ -931,6 +1273,7 @@ async function checkFiles(
 }
 
 async function focusTell($: EngineInterface): Promise<void> {
+  lastFocus = 'tell'
   await $.ui.focus({ requestId: PANE, key: 'tell' }).catch(() => undefined)
 }
 
@@ -1092,7 +1435,13 @@ async function runCommand($: EngineInterface, typed: string): Promise<void> {
 async function showHints($: EngineInterface, typed: string): Promise<void> {
   if (commands.length === 0 || Date.now() - commandsAt > 60_000) {
     commands = await $.command.list().then(
-      all => all.map(one => one.name),
+      all => {
+        for (const one of all) {
+          commandNotes.set(one.name, one.description)
+        }
+
+        return all.map(one => one.name)
+      },
       () => commands,
     )
     commandsAt = Date.now()
@@ -1146,6 +1495,59 @@ async function submit(
   await (id === '' ? startAgent($, typed) : tellAgent($, id, typed))
 }
 
+// The type to start a kind as, for the mode chosen: the kind itself where
+// the session is in that mode already (an agent takes its parent's) or the
+// pane has no type of its own for it, else the pane's own type for that
+// kind and mode, registered the first time it is wanted.
+async function typeFor(
+  $: EngineInterface,
+  kind: string,
+  mode: string,
+): Promise<{ type: string; note: string }> {
+  const name = ownTypeName(kind, mode)
+  const own = OWN_KINDS[kind]
+  const session = await $.state
+    .get({ plugin: 'engine', key: 'mode' })
+    .then(
+      got => got?.value,
+      () => undefined,
+    )
+
+  if (name === undefined || own === undefined || session === mode) {
+    return { type: kind, note: '' }
+  }
+
+  const known = registered.get(name)
+
+  if (known !== undefined) {
+    return { type: known, note: '' }
+  }
+
+  const made = await $.agent
+    .register({
+      name,
+      description: own.description,
+      prompt: own.prompt,
+      permissionMode: mode,
+      ...(own.isReadOnly ? { disallowedTools: READ_ONLY } : {}),
+    })
+    .then(
+      got => got.agent,
+      () => undefined,
+    )
+
+  if (made === undefined) {
+    return {
+      type: kind,
+      note: "Mode not set: Claude Code refused it, so the agent has this session's.",
+    }
+  }
+
+  registered.set(name, made)
+
+  return { type: made, note: '' }
+}
+
 // Starts an agent on a task, in the background, and shows its tab.
 async function startAgent($: EngineInterface, task: string): Promise<void> {
   const prompt = task.trim()
@@ -1166,20 +1568,36 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
   // agent's first turn, which names the agent it belongs to.
   pending = effort === undefined ? undefined : { prompt: full, effort }
 
-  const started: { deny?: string; agentId?: string } = await $.agent
-    .spawn({
-      prompt: full,
-      description,
-      subagentType: state.kind,
-      ...(model === undefined ? {} : { model }),
-    })
-    .catch((error: unknown) => ({
-      deny:
-        error instanceof Error
-          ? error.message
-          : 'the agent could not be started',
-      agentId: undefined,
-    }))
+  const chosen = await typeFor($, state.kind, state.mode ?? 'auto')
+  const spawn = (
+    subagentType: string,
+  ): Promise<{ deny?: string; agentId?: string }> =>
+    $.agent
+      .spawn({
+        prompt: full,
+        description,
+        subagentType,
+        ...(model === undefined ? {} : { model }),
+      })
+      .catch((error: unknown) => ({
+        deny:
+          error instanceof Error
+            ? error.message
+            : 'the agent could not be started',
+        agentId: undefined,
+      }))
+  let started = await spawn(chosen.type)
+  let modeNote = chosen.note
+
+  // The pane's own type refused: the kind as it is, in the session's mode.
+  if (
+    started.deny !== undefined &&
+    chosen.type !== state.kind &&
+    !isStopHold(started.deny)
+  ) {
+    modeNote = `Mode not set: ${started.deny}`
+    started = await spawn(state.kind)
+  }
 
   if (started.deny !== undefined) {
     pending = undefined
@@ -1230,7 +1648,7 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
       id === undefined || effort === undefined
         ? now.efforts
         : { ...now.efforts, [id]: effort },
-    note: id === undefined ? 'Started; its tab appears shortly.' : '',
+    note: id === undefined ? 'Started; its tab appears shortly.' : modeNote,
   }))
   await refresh($)
   await focusKeys($)
@@ -1352,6 +1770,9 @@ async function closeTabs(
       answers.delete(id)
       mine.delete(id)
       wanted.delete(id)
+      kept.delete(id)
+      savedAs.delete(id)
+      await $.store.delete(`${SAVE_KEY}${id}`).catch(() => undefined)
     }
 
     await update($, agents, now => ({
@@ -1435,6 +1856,9 @@ export async function openAgents($: EngineInterface): Promise<boolean> {
     note: '',
   }))
   isOpen = true
+  // The kept tabs are read again each time the pane is opened: a store that
+  // could not be read when the session started is read now.
+  isRestored = false
   await refresh($)
   drawnAt = await $.clock.now()
   watch($)
@@ -1444,9 +1868,9 @@ export async function openAgents($: EngineInterface): Promise<boolean> {
     title: `${NAME} · Agents`,
     focus: true,
     closeOnEscape: true,
-    placement: 'full',
-    // Out of the full seat the pane sits in a dock beside the transcript.
-    // Claude Code caps a dock at 45% of the window: this asks for all of it.
+    // A side pane, in a dock beside the transcript, not over the whole
+    // window. Claude Code caps a dock at 45% of the window: this asks for
+    // all of it.
     columns: DOCK_COLUMNS,
     rows: 36,
   })
@@ -1560,43 +1984,58 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
   // ring to the one before the field and Down to the one after, and that
   // move is taken here as the step, the ring staying in the field. With
   // nothing further that way the ring goes on: up to the tabs, down to the +.
-  on(
-    'ui.focus',
-    { component: 'Pane', requestId: PANE },
-    async ($, e, next) => {
-      const to = e.element ?? ''
-      const from = lastFocus
-      const land = async (element: string) => {
-        const moved = await next(element === to ? e : { ...e, element })
-
-        if (!('deny' in moved)) {
-          lastFocus = element
+  //
+  // Only a move onto one of those stops is heard: a click or a Tab onto
+  // anything else in the pane goes by untouched. Where the ring was is known
+  // from what the pane itself did last (a field typed in, a button pressed).
+  for (const [element, field, step] of [
+    ['task:older', 'task', -1],
+    ['task:newer', 'task', 1],
+    ['tell:older', 'tell', -1],
+    ['tell:newer', 'tell', 1],
+  ] as const) {
+    on(
+      'ui.focus',
+      { component: 'Pane', requestId: PANE, element },
+      async ($, e, next) => {
+        if (e.origin.kind !== 'person') {
+          return next(e)
         }
 
-        return moved
-      }
-      const stop = /^(task|tell):(older|newer)$/.exec(to)
+        const land = async (to: string) => {
+          const moved = await next({ ...e, element: to })
 
-      if (e.origin.kind !== 'person' || stop === null) {
-        return land(to)
-      }
+          if (!('deny' in moved)) {
+            lastFocus = to
+          }
 
-      const field = stop[1] ?? 'task'
-      const step = stop[2] === 'older' ? -1 : 1
+          return moved
+        }
 
-      // Reached from its far side: on the way to the field.
-      if (from !== field && from !== '') {
-        return land(field)
-      }
+        // Reached from its far side: on the way to the field.
+        if (lastFocus !== field && lastFocus !== '') {
+          return land(field)
+        }
 
-      if (await stepPast($, step, false).catch(() => false)) {
-        steppedAt = Date.now()
+        if (await stepPast($, step, false).catch(() => false)) {
+          steppedAt = Date.now()
 
-        return {}
-      }
+          return {}
+        }
 
-      return land(step < 0 ? KEYS : `${field}:attach`)
-    },
+        return land(step < 0 ? KEYS : `${field}:attach`)
+      },
+    )
+  }
+
+  // The pane's own agent types are for the pane to start: the model is not
+  // offered them. An agent of one is still resumed when it is written to.
+  on('agent.offer', ($, e, next) =>
+    e.provider.plugin === '1up' &&
+    e.agentId === undefined &&
+    typeText(e.agent) !== e.agent
+      ? { isOffered: false }
+      : next(e),
   )
 
   const micSymbol = textOption(options, 'micSymbol', '●')
@@ -1637,6 +2076,8 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
 
     // A press has ten seconds; the work goes on behind it.
     const press = (work: () => Promise<unknown>) => () => {
+      // The ring is on what was pressed, until the work puts it elsewhere.
+      lastFocus = 'button'
       void work().catch(() => undefined)
     }
     const colorOf = (status: string): string =>
@@ -1851,19 +2292,26 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
         </Box>
       )
 
-    // The commands that fit a name being typed after a slash: a press puts
-    // one in the field.
+    // The commands that fit a name being typed after a slash, as the main
+    // prompt lists them: under the field, one to a row, each with what it
+    // does. A press puts one in the field. They come after the field in the
+    // tree, so the field keeps the keys while they come and go.
+    const hintWidth = Math.max(...done.hints.map(name => name.length), 0)
     const hintRow = () =>
       done.hints.length > 0 && (
-        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+        <Box flexDirection="column">
           {done.hints.map(name => (
             <Button
               key={`hint:${name}`}
               plain
               onPress={press(() => useHint($, name))}
             >
-              <Text dimColor backgroundColor={tint}>
-                {` /${name} `}
+              <Text color={accent}>{`  /${name.padEnd(hintWidth)}`}</Text>
+              <Text dimColor>
+                {`  ${firstLine(
+                  commandNotes.get(name) ?? '',
+                  Math.max(10, e.props.bodyColumns - hintWidth - 10),
+                )}`}
               </Text>
             </Button>
           ))}
@@ -2004,7 +2452,6 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             files: now.files.filter(one => one.path !== path),
           })).catch(() => undefined)
         })}
-        {hintRow()}
         {withButtons(
           'task',
           press(() => attachToTask($)),
@@ -2017,6 +2464,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             autoFocus
             onInput={typed => {
               taskText = typed
+              lastFocus = 'task'
               typedInto($, typed)
             }}
             onSubmit={typed => {
@@ -2024,6 +2472,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             }}
           />,
         )}
+        {hintRow()}
         <Box flexDirection="row" columnGap={1} flexWrap="wrap" marginTop={1}>
           {setting(
             'set:kind',
@@ -2061,6 +2510,23 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
               })),
             ),
           )}
+          {setting(
+            'set:mode',
+            'mode',
+            OWN_KINDS[state.kind] === undefined
+              ? SAME
+              : (MODES.find(([mode]) => mode === (state.mode ?? 'auto'))?.[1] ??
+                'auto'),
+            press(() =>
+              update($, agents, now => ({
+                ...now,
+                mode: nextOf(
+                  MODES.map(([mode]) => mode),
+                  now.mode ?? 'auto',
+                ),
+              })),
+            ),
+          )}
           {noteText()}
         </Box>
       </Box>
@@ -2069,7 +2535,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
     // An agent's tab, the part that stays at the top: who it is.
     const watchingHead = (row: AgentRow) => {
       const facts = [
-        row.type,
+        typeText(row.type),
         row.model,
         (state.efforts[row.id] ?? row.effort) === ''
           ? ''
@@ -2100,7 +2566,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
     // row under that.
     const proseWidth = Math.max(20, e.props.bodyColumns - 2 - 2)
     const watchingBody = () => (
-      <Box flexDirection="column">
+      <Box flexDirection="column" flexShrink={0}>
         {state.feed.length === 0 && (
           <Box marginTop={1}>
             <Text dimColor>nothing yet</Text>
@@ -2109,11 +2575,11 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
         {feedPieces(state.feed).map((piece, at) =>
           piece.kind !== 't' ? (
             piece.kind === 'u' ? (
-              <Box marginTop={1}>
+              <Box marginTop={1} flexShrink={0}>
                 <Text backgroundColor={tint}>{` > ${piece.text} `}</Text>
               </Box>
             ) : (
-              <Box flexDirection="row" marginTop={1}>
+              <Box flexDirection="row" marginTop={1} flexShrink={0}>
                 <Text color={accent}>{'● '}</Text>
                 <Box width={proseWidth} flexShrink={1} flexDirection="column">
                   <Markdown text={fitTables(piece.text, proseWidth)} />
@@ -2123,7 +2589,12 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
           ) : (
             // The steps between two things it said, folded into one row that
             // names the latest; a press opens every such row, or folds them.
-            <Box flexDirection="column" paddingLeft={2} marginTop={1}>
+            <Box
+              flexDirection="column"
+              paddingLeft={2}
+              marginTop={1}
+              flexShrink={0}
+            >
               <Button
                 key={`steps:${at}`}
                 plain
@@ -2233,7 +2704,6 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             files: now.files.filter(one => one.path !== path),
           })).catch(() => undefined)
         })}
-        {hintRow()}
         {withButtons(
           'tell',
           press(() => attachToTell($, row.id)),
@@ -2246,6 +2716,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             onInput={typed => {
               tellText = typed
               tellFor = row.id
+              lastFocus = 'tell'
               typedInto($, typed)
             }}
             onSubmit={typed => {
@@ -2253,6 +2724,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             }}
           />,
         )}
+        {hintRow()}
         <Box flexDirection="row" columnGap={2} flexWrap="wrap" marginTop={1}>
           {(isActive(row.status) || row.status === 'idle') &&
             action('stop', 'Stop it', press(() => stopAgent($, row.id)))}
@@ -2317,6 +2789,9 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
         {terminal !== undefined && keyStrip(terminal.Client)}
         {shown !== undefined && watchingHead(shown)}
         <Box overflowY="scroll" flexDirection="column">
+          {/* Takes the room a short conversation leaves, so what was said
+              last stands just above the field, as in the main chat. */}
+          <Box flexGrow={1} />
           {shown === undefined ? startingBody() : watchingBody()}
           {ranBlock()}
         </Box>

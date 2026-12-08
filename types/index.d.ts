@@ -122,6 +122,8 @@ export type UpgradePackAgents = {
   kind: string
   model: string
   effort: string
+  // How the next agent's permission asks are decided: a permission mode.
+  mode: string
   held: string
   // By agent: the effort chosen for it, and the task it was given.
   efforts: Record<string, string>
