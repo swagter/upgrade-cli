@@ -1456,7 +1456,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             }}
           />,
         )}
-        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+        <Box flexDirection="row" columnGap={1} flexWrap="wrap" marginTop={1}>
           {setting(
             'set:kind',
             'kind',
