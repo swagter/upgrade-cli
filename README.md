@@ -9,12 +9,12 @@ Press the `?` button above the input, or `alt+g`, for the menu: every choice as 
 One command, in any terminal:
 
 ```
-npx swagter/upgrade-cli
+npx upgrade-cli
 ```
 
 That is all: 1UP is then on in every folder you start Claude Code in, and greets you with a quick start. Run it again later to update.
 
-The same command adds [Figma's own plugin](https://github.com/figma/mcp-server-guide) (its skills and its connector) if you have no Figma plugin yet; sign in with `/mcp` the first time you use it. To leave it out: `npx swagter/upgrade-cli --no-figma`.
+The same command adds [Figma's own plugin](https://github.com/figma/mcp-server-guide) (its skills and its connector) if you have no Figma plugin yet; sign in with `/mcp` the first time you use it. To leave it out: `npx upgrade-cli --no-figma`.
 
 No Node on your machine? Claude Code's own installer does the same:
 

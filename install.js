@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Installs 1UP into Claude Code with one command: `npx swagter/upgrade-cli`.
+// Installs 1UP into Claude Code with one command: `npx upgrade-cli`.
 // It runs Claude Code's own installer, at the user scope, so 1UP loads in
 // every folder from then on. It then adds Figma's own plugin (its skills and
 // its connector) where none is installed; `--no-figma` leaves that out.
