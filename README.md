@@ -82,11 +82,11 @@ With `/shorten all`, every other link gets a tag too, named for its site and num
 
 ### Mic
 
-Three services, chosen with `/mic switch`:
+Three services. The mic uses Claude Code voice unless you choose another with `/mic switch`; nothing is asked on the first press.
 
+- **Claude Code voice** (the default). Claude Code's own `/voice`: the mic turns voice mode on if it is off, and you hold Space to talk. Where this Claude Code has no `/voice`, System is used.
 - **System.** On Windows the mod listens with Windows' own speech recognition and puts the text in the input. While it listens the button shows a pause mark; press it to stop and keep what was heard. It also stops when you pause, or after 60 seconds. Windows uses its online recognizer when "Online speech recognition" is on in Settings → Privacy & security → Speech, and the offline one otherwise.
 - **Wispr Flow.** Starts Wispr Flow if it is not running, reads the shortcut set in Wispr Flow's own settings and presses it for you: a double tap starts hands-free dictation, and the mic pressed again ends it. Change the shortcut in Wispr Flow and the mic follows.
-- **Claude Code voice.** Claude Code's own `/voice`.
 
 ### Usage meter
 

@@ -18,6 +18,8 @@ import {
 type Provider = 'wispr' | 'builtin' | 'system'
 
 const STORE_KEY = 'mic.provider'
+const TOLD_KEY = 'mic.told'
+const DEFAULTED_KEY = 'mic.defaulted'
 
 const LABELS: Record<Provider, string> = {
   wispr: 'Wispr Flow',
@@ -27,6 +29,32 @@ const LABELS: Record<Provider, string> = {
 
 const isProvider = (value: unknown): value is Provider =>
   value === 'wispr' || value === 'builtin' || value === 'system'
+
+// The service used where the person chose none: Claude Code's own voice,
+// and the system's where this Claude Code has none.
+export const defaultService = (found: readonly string[]): Provider =>
+  found.includes('builtin') ? 'builtin' : 'system'
+
+// Whether Claude Code's voice mode is on, and whether Space is held to talk,
+// as its settings say: `voice` now, `voiceEnabled` in older versions.
+export const voiceMode = (
+  voice: unknown,
+  legacy: unknown,
+): { isOn: boolean; isHold: boolean } => {
+  const set =
+    typeof voice === 'object' && voice !== null
+      ? (voice as { enabled?: unknown; mode?: unknown })
+      : undefined
+
+  return {
+    isOn: set?.enabled === undefined ? legacy === true : set.enabled === true,
+    isHold: set?.mode === undefined || set.mode === 'hold',
+  }
+}
+
+// A service that would not start gives way to the system's until the mod
+// loads again; the person's choice is left as it was.
+let hasFallen = false
 
 // Whether Wispr Flow is on this machine, wherever it was installed.
 export async function hasWisprFlow($: EngineInterface): Promise<boolean> {
@@ -100,18 +128,18 @@ async function hasBuiltinVoice($: EngineInterface): Promise<boolean> {
   )
 }
 
-// The services this machine can dictate with, the better ones first.
+// The services this machine can dictate with, Claude Code's own first.
 async function available($: EngineInterface): Promise<Provider[]> {
   const found: Provider[] = []
 
-  if (await hasWisprFlow($)) found.push('wispr')
   if (await hasBuiltinVoice($)) found.push('builtin')
+  if (await hasWisprFlow($)) found.push('wispr')
   found.push('system')
 
   return found
 }
 
-// How to change the service later: said once, when one is first settled on.
+// How to change the service later: said once, the first time the mic is used.
 const SWITCH_HINT = 'Change it any time with /mic switch.'
 
 async function choose($: EngineInterface): Promise<Provider | undefined> {
@@ -205,9 +233,25 @@ async function start(
   const { platform } = await getMachine($)
 
   if (provider === 'builtin') {
-    await $.command.run({ command: 'voice' })
+    const { isOn, isHold } = voiceMode(
+      await $.settings.read({ key: 'voice' }).catch(() => undefined),
+      await $.settings.read({ key: 'voiceEnabled' }).catch(() => undefined),
+    )
 
-    return 'Claude Code voice started.'
+    // On already: the command is a switch, and would turn it off.
+    if (isOn) {
+      return isHold ? 'Voice is on: hold Space to talk.' : 'Voice is on.'
+    }
+
+    const ran = await $.command.run({ command: 'voice' })
+
+    // Should the settings have been wrong and this turned it off, once more.
+    if (/turned off/i.test(ran.text ?? '')) {
+      await $.command.run({ command: 'voice' })
+    }
+
+    // The command says for itself that it is on, and how to talk.
+    return ''
   }
 
   if (provider === 'wispr') {
@@ -329,25 +373,26 @@ export const whyNot = (error: unknown): string => {
   return ` (${said.length <= 120 ? said : `${said.slice(0, 119)}…`})`
 }
 
-// Starts dictation with the service the person chose, asking once which.
+// Starts dictation with the service the person chose, and with Claude
+// Code's own voice where they chose none. Nothing is asked.
 export async function dictate(
   $: EngineInterface,
   options: PluginOptions,
 ): Promise<string> {
   const stored = await $.store.get(STORE_KEY).catch(() => undefined)
   const found = await available($)
-  const isSettled = isProvider(stored) && found.includes(stored)
-  const provider = isSettled ? stored : await choose($)
+  const provider: Provider = hasFallen
+    ? 'system'
+    : isProvider(stored) && found.includes(stored)
+      ? stored
+      : defaultService(found)
 
-  if (provider === undefined) {
-    return 'Mic: no service chosen.'
-  }
-
-  // The first time a service is settled on, a word on how to change it.
-  if (!isSettled) {
+  // The first time the mic is used, a word on how to change the service.
+  if ((await $.store.get(TOLD_KEY).catch(() => undefined)) !== true) {
+    await $.store.set(TOLD_KEY, true).catch(() => undefined)
     $.ui.toast(
       found.length === 1
-        ? `Mic: using ${LABELS[provider]}, the only dictation service found here. ${SWITCH_HINT}`
+        ? `Mic: using ${LABELS[provider]}, the only dictation service found here.`
         : `Mic: using ${LABELS[provider]}. ${SWITCH_HINT}`,
     )
   }
@@ -355,19 +400,19 @@ export async function dictate(
   const said = await start($, provider, options).catch(async error => {
     const reason = whyNot(error)
 
-    // A service that will not start gives way to the system's own, which
-    // is kept as the choice from then on.
+    // A service that will not start gives way to the system's own, for as
+    // long as the mod stays loaded.
     if (provider === 'system') {
       return `Mic: ${LABELS.system} did not start${reason}.`
     }
 
-    await $.store.set(STORE_KEY, 'system').catch(() => undefined)
+    hasFallen = true
 
     const fallback = await start($, 'system', options).catch(
       () => `${LABELS.system} did not start either.`,
     )
 
-    return `Mic: ${LABELS[provider]} did not start${reason}. Switched to ${LABELS.system}. ${fallback}`
+    return `Mic: ${LABELS[provider]} did not start${reason}. Using ${LABELS.system} for now. ${fallback}`
   })
 
   // A service under way shows that itself; only what went wrong is said.
@@ -388,7 +433,10 @@ export async function micStatus($: EngineInterface): Promise<{
 
   return {
     services: found.map(id => ({ id, label: LABELS[id] })),
-    service: isProvider(stored) && found.includes(stored) ? stored : null,
+    service:
+      isProvider(stored) && found.includes(stored)
+        ? stored
+        : defaultService(found),
   }
 }
 
@@ -401,6 +449,7 @@ export async function setMicService(
     return false
   }
 
+  hasFallen = false
   await $.store.set(STORE_KEY, id)
 
   return true
@@ -413,6 +462,17 @@ export async function startMic($: EngineInterface): Promise<void> {
     argumentHint: '[switch | setup | wispr | system | builtin]',
     immediate: true,
   })
+
+  // Once: older versions kept a service nobody had chosen (the first one
+  // found, or the system's after a failed start). That gives way to the
+  // default; Wispr Flow, only ever chosen by the person, stays.
+  if ((await $.store.get(DEFAULTED_KEY).catch(() => undefined)) !== true) {
+    if ((await $.store.get(STORE_KEY).catch(() => undefined)) !== 'wispr') {
+      await $.store.delete(STORE_KEY).catch(() => undefined)
+    }
+
+    await $.store.set(DEFAULTED_KEY, true).catch(() => undefined)
+  }
 
   // No listening outlives a reload of the mod, so the mark is put back.
   wisprSince = undefined
@@ -477,6 +537,7 @@ export const registerMic = (on: On, options: PluginOptions): void => {
         }
       }
 
+      hasFallen = false
       await $.store.set(STORE_KEY, wanted)
 
       return {

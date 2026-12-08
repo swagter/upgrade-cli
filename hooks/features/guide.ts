@@ -81,7 +81,7 @@ export const guideSections = (keys: GuideKeys): Section[] => [
       ],
       [
         '/mic switch',
-        'choose System, Wispr Flow or Claude Code voice',
+        'choose Claude Code voice (the default), Wispr Flow or System',
       ],
       ['/mic system | wispr | builtin', 'set the service directly'],
       ['/mic setup', 'Wispr Flow step by step, with buttons to the settings'],

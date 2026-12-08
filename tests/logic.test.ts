@@ -27,7 +27,9 @@ import {
 import { guideKeys, guideText } from '../hooks/features/guide'
 import { guidePieces } from '../hooks/features/menu'
 import {
+  defaultService,
   spoken,
+  voiceMode,
   whyNot,
   wisprShortcuts,
   wisprTaps,
@@ -785,4 +787,23 @@ test("an agent's activity lists what it said and each tool it used", () => {
       })),
     ).at(-1),
   ).toBe('step 39')
+})
+
+test("the mic uses Claude Code's own voice unless there is none", () => {
+  expect(defaultService(['builtin', 'wispr', 'system'])).toBe('builtin')
+  expect(defaultService(['wispr', 'system'])).toBe('system')
+  expect(defaultService(['system'])).toBe('system')
+})
+
+test('voice mode is read from the settings, the older spelling too', () => {
+  expect(voiceMode({ enabled: true, mode: 'hold' }, undefined)).toEqual({
+    isOn: true,
+    isHold: true,
+  })
+  expect(voiceMode({ enabled: false, mode: 'tap' }, true)).toEqual({
+    isOn: false,
+    isHold: false,
+  })
+  expect(voiceMode(undefined, true)).toEqual({ isOn: true, isHold: true })
+  expect(voiceMode(undefined, undefined).isOn).toBe(false)
 })
