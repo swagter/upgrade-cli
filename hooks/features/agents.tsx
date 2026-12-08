@@ -2438,7 +2438,14 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
                 ■ HELD
               </Text>
               <Text>{firstLine(state.held, 70)}</Text>
-              <Text dimColor>starts with your next message</Text>
+            </Box>
+            {/* Why, in the person's words: the hold is Claude Code's own,
+                after a Stop, and only a message in the main chat ends it. */}
+            <Box paddingLeft={2}>
+              <Text dimColor>
+                Claude Code starts nothing for a mod after Esc/Stop. It starts
+                when you send any message in the main chat.
+              </Text>
             </Box>
             <Box flexDirection="row" columnGap={3} paddingLeft={2}>
               {action('held:start', 'Try now', press(() => startHeld($)))}
