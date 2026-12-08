@@ -16,7 +16,7 @@ import {
   hasFineGlyphs,
 } from '../lib/look'
 import { getPlaces, pickFiles, pixelGrid } from '../lib/os'
-import { isPicture, THUMB_SIDE, thumbRows } from '../lib/thumb'
+import { crossFace, isPicture, THUMB_SIDE, thumbRows } from '../lib/thumb'
 import { NAME } from './guide'
 import { dictateInto, spoken } from './mic'
 
@@ -384,9 +384,6 @@ const KIND_SHORT: Record<string, string> = {
   Explore: 'Explore, reads only',
   Plan: 'Plan, reads only',
 }
-
-// The pane's close button: a cross two cells wide, which is a square.
-const CLOSE_FACE = 'Ｘ'
 
 // The mic button's face while it listens, as by the prompt.
 const PAUSE_FACE = '\u2590 \u258c'
@@ -2791,9 +2788,10 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             )}
           </Box>
           {/* The pane's own close button, at the right end of the row. A cell
-              is twice as tall as it is wide, so two cells are a square, and a
-              mark two cells wide fills it from the middle. Claude Code's own
-              mark on the frame is not the mod's to draw. */}
+              is twice as tall as it is wide, so two cells are a square; its
+              cross is drawn in block pixels, which fill the two cells evenly
+              (a wide letter comes from a fallback font and sits to one
+              side). Claude Code's own mark on the frame is not the mod's. */}
           <Box flexShrink={0} marginLeft={1}>
             <Button
               key="pane:close"
@@ -2803,7 +2801,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
               onPress={press(() => $.ui.close({ id: PANE }))}
             >
               <Text color={getButtonInk()} backgroundColor={grey}>
-                {CLOSE_FACE}
+                {crossFace(isFine)}
               </Text>
             </Button>
           </Box>

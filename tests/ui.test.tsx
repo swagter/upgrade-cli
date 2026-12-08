@@ -519,9 +519,8 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   const pane = await $.ui.mount(AGENTS)
 
   expect(await pane.find({ key: 'tab:new' })).toBeDefined()
-  // The pane's own close button: a mark two cells wide, a square.
+  // The pane's own close button, a square of two cells.
   expect(await pane.find({ key: 'pane:close' })).toBeDefined()
-  expect(await pane.find({ type: 'Text', text: /^Ｘ$/ })).toBeDefined()
   // The next agent's settings are one row; a press moves one on.
   expect(await pane.find({ key: 'set:kind' })).toBeDefined()
   expect(await pane.find({ key: 'set:model' })).toBeDefined()
