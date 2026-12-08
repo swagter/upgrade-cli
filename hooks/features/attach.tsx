@@ -13,6 +13,7 @@ import {
   fileSize,
   flagOption,
   isChord,
+  keyLabel,
   numberOption,
   parseChord,
   textOption,
@@ -45,6 +46,7 @@ import {
   tagSpans,
 } from '../lib/links'
 import { isPicture, THUMB_SIDE, thumbRows } from '../lib/thumb'
+import { agentsKey } from './agents'
 import { isTurnRunning, runInstant, typedCommand } from './instant'
 import { hasDraft, setTyping } from './look'
 import { dictate } from './mic'
@@ -723,6 +725,8 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
       await pickAndAttach($, limits)
     } else if (action === 'mic') {
       await dictate($, options)
+    } else if (action === 'agents') {
+      await agentsKey($, e.data)
     }
 
     return next(e)
@@ -926,7 +930,7 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
 
     const files = await read($, attachments).catch(() => [])
     const plus = files.length > 0 ? `+${files.length}` : '+'
-    const controls = `${plus} ${attachKey} · ● ${micKey}`
+    const controls = `${plus} ${keyLabel(attachKey)} · ● ${keyLabel(micKey)}`
 
     return next({
       ...e,

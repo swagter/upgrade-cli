@@ -53,7 +53,7 @@ Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgci
 | `/look` | Opens the colors pane. `/look ui orange`, `blue` or `purple` sets the interface's accent and `/look ui lines` dims the prompt lines until you type; `/look code warm`, `ocean`, `violet` or `default` sets the colors of code in replies; `/look reset` undoes it all. |
 | `/font` | Picks a terminal font. `/font <name>` sets one by name, `/font reset` puts the old one back. |
 | `/skill-manager` | Opens the skills pane. `/skill-manager tree` prints it as text. |
-| `/agents` | Opens the agents pane (`/agent-tabs` is the same). The first tab starts an agent on a task (pick its kind, model and thinking effort, type the task, Enter); every agent then has a tab of its own. Click a tab, or move to it with Tab and press Enter. |
+| `/agents` | Opens the agents pane (`/agent-tabs` is the same). The first tab starts an agent on a task (pick its kind, model and thinking effort, type the task, Enter); every agent then has a tab of its own. The left and right arrows switch tabs, `1` to `9` jump to an agent, `n` goes back to the first tab and Enter moves to the field to type in; a click on a tab works too. |
 | `/chime` | Plays the chime that marks a finished long task. |
 
 Every one of these runs at once, also while Claude is working: press Enter on the command and it is done there and then, without waiting in the queue for the turn to end. What a command would print shows as a note at the top right instead.
@@ -74,6 +74,8 @@ After you press Stop, Claude Code starts nothing a mod asks for until you send a
 | `Backspace` behind a tag | Remove the whole tag. |
 
 Every key can be changed, or turned off by leaving it empty, in the mod's options.
+
+The keys are the same on Windows, macOS and Linux. On a Mac `alt` is the Option key, and the guide, the hints and the installer name it `option+g` there; a shortcut may be written with `alt`, `option`, `opt` or `meta`, and they mean the same key. Cmd and the Windows key never reach a terminal program, so a shortcut written with one is left off rather than bound to the bare letter. Inside the agents pane the keys are plain ones that every keyboard has: the arrows (or `h` / `l`, or `[` / `]`), `1` to `9`, `n` and Enter.
 
 ## How the parts behave
 

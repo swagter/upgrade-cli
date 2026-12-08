@@ -1,6 +1,6 @@
 import type { EngineInterface, PluginOptions } from 'claude-code'
 
-import { numberOption, textOption } from '../lib/format'
+import { keyLabel, numberOption, textOption } from '../lib/format'
 
 // What the pack is called where a person reads it. The mod's own name, the
 // one its stored values hang on, stays as it is.
@@ -27,7 +27,7 @@ type Section = { title: string; rows: readonly Row[] }
 
 // A shortcut as the guide names it: the key, or nothing where it is off.
 const withKey = (lead: string, key: string, rest: string): string =>
-  [lead, key, rest].filter(part => part !== '').join(', ')
+  [lead, keyLabel(key), rest].filter(part => part !== '').join(', ')
 
 // Every command and feature, by what a person wants to do.
 export const guideSections = (keys: GuideKeys): Section[] => [
@@ -127,7 +127,8 @@ export const guideSections = (keys: GuideKeys): Section[] => [
     rows: [
       ['/agents', 'start agents on tasks and watch each in its own tab'],
       ['/agent-tabs', 'the same pane, under a second name'],
-      ['tabs', 'click one, or Tab to it and press Enter'],
+      ['left | right', 'in that pane: the tab before, the tab after'],
+      ['1-9, n, Enter', 'jump to an agent, the first tab, the field to type in'],
       ['in a tab', 'what the agent is doing, its answer, tell it, stop it'],
       ['first tab', 'the kind of agent, its model and its thinking effort'],
     ],
@@ -188,13 +189,13 @@ export const guideKeys = (options: PluginOptions): GuideKeys => ({
 // the first minute, each with the button and the key that does it.
 export const quickStart = (keys: GuideKeys): string[] => {
   const or = (button: string, key: string): string =>
-    key === '' ? button : `${button} or ${key}`
+    key === '' ? button : `${button} or ${keyLabel(key)}`
   const rows: [string, string][] = [
     [or('?', keys.menu), 'menu: every setting, and the guide'],
     [or('+', keys.attach), 'attach files'],
     ...(keys.image === ''
       ? []
-      : ([[keys.image, 'attach a copied picture']] as [string, string][])),
+      : ([[keyLabel(keys.image), 'attach a copied picture']] as [string, string][])),
     [or('mic', keys.mic), 'talk instead of typing'],
     ['paste a Figma link', 'it becomes a tag, [figma1]'],
     ['/guide', 'everything else'],

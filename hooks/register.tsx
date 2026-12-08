@@ -26,7 +26,8 @@ import {
   USAGE_NOTE,
   usageRows,
 } from './features/usage'
-import { flagOption, textOption } from './lib/format'
+import { flagOption, setKeyboard, textOption } from './lib/format'
+import { getMachine } from './lib/os'
 import { loadPrefs } from './lib/prefs'
 import {
   getAccent,
@@ -87,6 +88,8 @@ export const register: Register = (on, options) => {
     )
     await quietly(readTheme($))
     await quietly(startLook($))
+    // The keyboard's own names for the shortcuts the guide and hints show.
+    await quietly(getMachine($).then(machine => setKeyboard(machine.platform)))
     await quietly(startAttach($))
     await quietly(startMic($))
     await quietly(startUsage($))

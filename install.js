@@ -57,6 +57,18 @@ const addFigma = () =>
 // A second run brings an installed 1UP up to date.
 if (run(INSTALL) || run(UPDATE)) {
   const figma = hasFigmaStep ? addFigma() : ''
+  // The Alt key of Windows and Linux is the Option key of a Mac.
+  const alt = process.platform === 'darwin' ? 'option' : 'alt'
+  const rows = [
+    ['claude', 'start Claude Code in any folder: 1UP is on'],
+    [`? or ${alt}+g`, 'menu: every setting, and the guide'],
+    [`+ or ${alt}+a`, 'attach files'],
+    [`${alt}+i`, 'attach a copied picture'],
+    [`mic or ${alt}+d`, 'talk instead of typing'],
+    ['paste a Figma link', 'it becomes a tag, [figma1]'],
+    ['/agents', 'run several agents, a tab for each'],
+    ['/guide', 'everything else'],
+  ]
 
   console.log(
     [
@@ -65,14 +77,15 @@ if (run(INSTALL) || run(UPDATE)) {
       'Thanks for installing 1UP by Jorg Cimperman (https://x.com/jorgcimperman)',
       '',
       'Quick start',
-      '  claude              start Claude Code in any folder: 1UP is on',
-      '  ? or alt+g          menu: every setting, and the guide',
-      '  + or alt+a          attach files',
-      '  alt+i               attach a copied picture',
-      '  mic or alt+d        talk instead of typing',
-      '  paste a Figma link  it becomes a tag, [figma1]',
-      '  /agents             run several agents, a tab for each',
-      '  /guide              everything else',
+      ...rows.map(([what, does]) => `  ${what.padEnd(20)}${does}`),
+      ...(alt === 'option'
+        ? [
+            '',
+            'Option shortcuts need the terminal to send Option as Meta:',
+            '  Terminal: Settings > Profiles > Keyboard > Use Option as Meta key',
+            '  iTerm2: Settings > Profiles > Keys > Left Option key: Esc+',
+          ]
+        : []),
     ].join('\n'),
   )
   process.exit(0)

@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
-import { C, textOption } from '../lib/format'
+import { C, keyName, textOption } from '../lib/format'
 import { getAccent, getTint } from '../lib/look'
 import { getMachine, openLink } from '../lib/os'
 import { launchWispr } from '../lib/wispr'
@@ -36,7 +36,9 @@ const WISPR_SITE = 'https://wisprflow.ai'
 
 export const setupSteps = (system: SetupSystem, micKey: string): SetupStep[] => {
   const press =
-    micKey === '' ? 'press the mic button' : `press the mic button or ${micKey}`
+    micKey === ''
+      ? 'press the mic button'
+      : `press the mic button or ${keyName(micKey, system === 'mac')}`
   const get: SetupStep = {
     title: 'Get Wispr Flow',
     text: 'Install it from wisprflow.ai, open it once and sign in.',

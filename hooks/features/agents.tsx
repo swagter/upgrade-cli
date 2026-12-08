@@ -16,6 +16,8 @@ import { NAME } from './guide'
 // answered, a field to tell it something and a button to stop it.
 const PANE = '1up-agents'
 const NEW = 'new'
+// The strip that listens for the pane's keys.
+const KEYS = 'tabkeys'
 // How often the pane looks again while it is shown.
 const TICK_MS = 2500
 // The looking stops when the pane closes. Should that go unheard, it stops
@@ -319,10 +321,43 @@ async function say($: EngineInterface, note: string): Promise<void> {
   await update($, agents, state => ({ ...state, note }))
 }
 
+// Hands the keys back to the strip that switches tabs.
+async function focusKeys($: EngineInterface): Promise<void> {
+  await $.ui.focus({ requestId: PANE, key: KEYS }).catch(() => undefined)
+}
+
 async function showTab($: EngineInterface, tab: string): Promise<void> {
   await update($, agents, state => ({ ...state, tab, note: '' }))
   await refresh($)
   watch($)
+  await focusKeys($)
+}
+
+// A key the pane's strip heard: the tab beside this one, a tab by its
+// number, the first tab, or the field to type in.
+export async function agentsKey(
+  $: EngineInterface,
+  data: unknown,
+): Promise<void> {
+  const sent: { step?: unknown; jump?: unknown; act?: unknown } =
+    typeof data === 'object' && data !== null ? data : {}
+  const state = await read($, agents)
+
+  if (typeof sent.step === 'number') {
+    await moveTab($, sent.step < 0 ? -1 : 1)
+  } else if (typeof sent.jump === 'number') {
+    const row = state.list[sent.jump - 1]
+
+    if (row !== undefined) {
+      await showTab($, row.id)
+    }
+  } else if (sent.act === 'new') {
+    await showTab($, NEW)
+  } else if (sent.act === 'type') {
+    await $.ui
+      .focus({ requestId: PANE, key: state.tab === NEW ? 'task' : 'tell' })
+      .catch(() => undefined)
+  }
 }
 
 async function moveTab($: EngineInterface, step: number): Promise<void> {
@@ -419,6 +454,7 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
         : 'Started. It works in the background; this tab shows what it does.',
   }))
   await refresh($)
+  await focusKeys($)
 }
 
 // Starts the agent a Stop held back, where there is one. Called when the
@@ -601,6 +637,8 @@ export const registerAgents = (on: On): void => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Text } = $.ui.resolve(e)
+    // The strip that hears the keys is the terminal's.
+    const terminal = e.surface === 'terminal' ? $.ui.resolve(e) : undefined
     const state = await read($, agents)
     const accent = getAccent()
     const tint = getTint()
@@ -860,6 +898,16 @@ export const registerAgents = (on: On): void => {
     }
 
     const shown = state.list.find(one => one.id === state.tab)
+    // Holds the keys when the pane opens: arrows, numbers, n and Enter.
+    const keyStrip = (Client: NonNullable<typeof terminal>['Client']) => (
+      <Client
+        key={KEYS}
+        module="../client/tabkeys.tsx"
+        props={{ color: accent, isNew: shown === undefined }}
+        height={1}
+        autoFocus
+      />
+    )
 
     return (
       <Box flexDirection="column" paddingX={1}>
@@ -875,9 +923,11 @@ export const registerAgents = (on: On): void => {
             tab(row.id, `${index + 1} ${firstLine(row.name, 18)}`, row.status),
           )}
         </Box>
-        <Text dimColor>
-          click a tab, or Tab to it and press Enter · Esc closes
-        </Text>
+        {terminal === undefined ? (
+          <Text dimColor>click a tab, or Tab to it and press Enter</Text>
+        ) : (
+          keyStrip(terminal.Client)
+        )}
         {shown === undefined ? starting() : watching(shown)}
         <Box marginTop={1}>
           <Text color={accent}>{state.note}</Text>

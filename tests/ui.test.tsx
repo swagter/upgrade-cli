@@ -526,6 +526,16 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   expect(await pane.find({ key: 'task' })).toBeDefined()
   await pane.press({ key: 'tab:a1' })
   expect(await pane.find({ key: 'stop' })).toBeUndefined()
+
+  // The keys: n is the first tab, an arrow the tab beside it, a number its agent.
+  await pane.key({ key: 'n' })
+  expect(await pane.find({ key: 'task' })).toBeDefined()
+  await pane.key({ key: 'right' })
+  expect(await pane.find({ key: 'tell' })).toBeDefined()
+  await pane.key({ key: 'right' })
+  expect(await pane.find({ key: 'task' })).toBeDefined()
+  await pane.key({ key: '1' })
+  expect(await pane.find({ key: 'tell' })).toBeDefined()
   await pane.unmount()
 })
 

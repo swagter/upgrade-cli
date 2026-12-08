@@ -8,6 +8,8 @@ import {
   stepTab,
   tokensText,
 } from '../hooks/features/agents'
+import { tabAction } from '../hooks/client/tabkeys'
+import { keyName, parseChord } from '../hooks/lib/format'
 import { typedCommand } from '../hooks/features/instant'
 import { placesFrom } from '../hooks/lib/os'
 import { quickStart, welcome } from '../hooks/features/guide'
@@ -665,7 +667,12 @@ test('the Wispr Flow guide leads a Mac through both permissions, in order', () =
   expect(setupLink('windows', 'microphone')).toBe('ms-settings:privacy-microphone')
   expect(setupSteps('windows', '').some(step => step.action === 'accessibility')).toBe(false)
   expect(setupText('mac', 'alt+d').split('\n')[0]).toBe('1UP · Wispr Flow on macOS')
-  expect(setupText('mac', 'alt+d')).toContain('press the mic button or alt+d')
+  expect(setupText('mac', 'alt+d')).toContain(
+    'press the mic button or option+d',
+  )
+  expect(setupText('windows', 'option+d')).toContain(
+    'press the mic button or alt+d',
+  )
   expect(setupText('mac', '')).not.toContain(' or .')
 })
 
@@ -828,4 +835,42 @@ test("a typed line is told as one of the mod's commands, with what follows it", 
   expect(typedCommand('/compact')).toBeUndefined()
   expect(typedCommand('run /agents for me')).toBeUndefined()
   expect(typedCommand('')).toBeUndefined()
+})
+
+test("the agents pane's keys ask for a tab, or for the field to type in", () => {
+  expect(tabAction('left')).toEqual({ step: -1 })
+  expect(tabAction('right')).toEqual({ step: 1 })
+  expect(tabAction('3')).toEqual({ jump: 3 })
+  expect(tabAction('n')).toEqual({ act: 'new' })
+  expect(tabAction('return')).toEqual({ act: 'type' })
+  expect(tabAction('l')).toEqual({ step: 1 })
+  expect(tabAction('[')).toEqual({ step: -1 })
+  expect(tabAction('x')).toBeUndefined()
+  expect(tabAction('0')).toBeUndefined()
+})
+
+test('a shortcut reads the same however a keyboard names its keys', () => {
+  const alt = { key: 'a', ctrl: false, shift: false, meta: true }
+
+  expect(parseChord('alt+a')).toEqual(alt)
+  expect(parseChord('Option+A')).toEqual(alt)
+  expect(parseChord('opt + a')).toEqual(alt)
+  expect(parseChord('meta+a')).toEqual(alt)
+  expect(parseChord('control+shift+enter')).toEqual({
+    key: 'return',
+    ctrl: true,
+    shift: true,
+    meta: false,
+  })
+  // A key a terminal never passes on binds nothing, not the bare letter.
+  expect(parseChord('cmd+a')).toBeUndefined()
+  expect(parseChord('win+a')).toBeUndefined()
+  expect(parseChord('alt')).toBeUndefined()
+})
+
+test('a shortcut is named as the keyboard in front of the person names it', () => {
+  expect(keyName('alt+a', true)).toBe('option+a')
+  expect(keyName('option+a', false)).toBe('alt+a')
+  expect(keyName('ctrl+shift+g', true)).toBe('ctrl+shift+g')
+  expect(keyName('', true)).toBe('')
 })

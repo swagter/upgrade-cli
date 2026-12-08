@@ -110,7 +110,34 @@ export const textOption = (
 
 export type Chord = { key: string; ctrl: boolean; shift: boolean; meta: boolean }
 
-// Reads `alt+a` or `ctrl+shift+g` into the key and the modifiers held.
+// The names a modifier goes by, on any keyboard: Alt is Option on a Mac,
+// and a terminal sends either as "meta".
+const MODIFIERS: Record<string, 'ctrl' | 'shift' | 'meta'> = {
+  ctrl: 'ctrl',
+  control: 'ctrl',
+  ctl: 'ctrl',
+  '^': 'ctrl',
+  shift: 'shift',
+  '⇧': 'shift',
+  alt: 'meta',
+  meta: 'meta',
+  option: 'meta',
+  opt: 'meta',
+  '⌥': 'meta',
+}
+
+// A key's other spellings, as the terminal names it.
+const KEYS: Record<string, string> = {
+  enter: 'return',
+  esc: 'escape',
+  del: 'delete',
+  spacebar: 'space',
+}
+
+// Reads `alt+a`, `option+a` or `ctrl+shift+g` into the key and the modifiers
+// held. Undefined for a chord a terminal cannot hear: one with no key, or
+// with a modifier it never passes on (Cmd, Win, Super), which would
+// otherwise leave the bare key bound.
 export const parseChord = (text: string): Chord | undefined => {
   const parts = text
     .toLowerCase()
@@ -118,18 +145,47 @@ export const parseChord = (text: string): Chord | undefined => {
     .map(part => part.trim())
     .filter(part => part !== '')
   const key = parts.at(-1)
+  const held = parts.slice(0, -1).map(part => MODIFIERS[part])
 
-  if (key === undefined || ['ctrl', 'alt', 'shift', 'meta'].includes(key)) {
+  if (
+    key === undefined ||
+    MODIFIERS[key] !== undefined ||
+    held.includes(undefined)
+  ) {
     return undefined
   }
 
   return {
-    key,
-    ctrl: parts.includes('ctrl'),
-    shift: parts.includes('shift'),
-    meta: parts.includes('alt') || parts.includes('meta'),
+    key: KEYS[key] ?? key,
+    ctrl: held.includes('ctrl'),
+    shift: held.includes('shift'),
+    meta: held.includes('meta'),
   }
 }
+
+// A shortcut as a system's keyboard names it: the Alt of Windows and Linux
+// is the Option key of a Mac, whichever way the setting spells it.
+export const keyName = (text: string, isMac: boolean): string =>
+  text
+    .split('+')
+    .map(part =>
+      MODIFIERS[part.trim().toLowerCase()] === 'meta'
+        ? isMac
+          ? 'option'
+          : 'alt'
+        : part.trim(),
+    )
+    .join('+')
+
+// Whether this machine is a Mac, known once the session has started.
+let isMacHere = false
+
+export const setKeyboard = (platform: string): void => {
+  isMacHere = platform === 'mac'
+}
+
+// A shortcut as this machine's keyboard names it.
+export const keyLabel = (text: string): string => keyName(text, isMacHere)
 
 export const isChord = (
   pressed: { ctrl?: true; shift?: true; meta?: true },
