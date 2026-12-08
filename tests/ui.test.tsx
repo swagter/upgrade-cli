@@ -506,6 +506,7 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   expect(await pane.find({ key: 'tab:a1' })).toBeUndefined()
 
   await pane.press({ key: 'kind:Explore' })
+  await pane.press({ key: 'effort:high' })
   await pane.input({ key: 'task', text: 'Find the slow query' })
 
   expect(started).toEqual([
@@ -515,6 +516,9 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   expect(await pane.find({ key: 'tab:a1' })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: /Reading the query log/ })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: /Grep SELECT/ })).toBeDefined()
+  // What it was asked, and the effort chosen for it.
+  expect(await pane.find({ type: 'Text', text: /^Find the slow query$/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /high effort/ })).toBeDefined()
   expect(await pane.find({ key: 'stop' })).toBeDefined()
 
   await pane.input({ key: 'tell', text: 'Only the orders table' })

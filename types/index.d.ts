@@ -123,6 +123,9 @@ export type UpgradePackAgents = {
   model: string
   effort: string
   held: string
+  // By agent: the effort chosen for it, and the task it was given.
+  efforts: Record<string, string>
+  tasks: Record<string, string>
   now: number
   note: string
 }

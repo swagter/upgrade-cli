@@ -54,11 +54,20 @@ const agents = atom(
     model: '',
     effort: '',
     held: '',
+    efforts: {},
+    tasks: {},
     now: 0,
     note: '',
   },
-  { shape: 'agents-2' },
+  { shape: 'agents-3' },
 )
+
+// The kinds Claude Code ships, in plain words.
+const KIND_LABELS: Record<string, string> = {
+  'general-purpose': 'General: any task',
+  Explore: 'Explore: searches and reads, changes nothing',
+  Plan: 'Plan: works out an approach, changes nothing',
+}
 
 const MODEL_NAMES = ['fable', 'opus', 'sonnet', 'haiku'] as const
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
@@ -181,6 +190,10 @@ const answers = new Map<string, string>()
 const seen = new Map<string, AgentRow>()
 // The agents started from this pane: the only ones whose end is announced.
 const mine = new Set<string>()
+// The effort chosen for each agent, '' for none; and the one chosen for the
+// agent being started, until its first turn says which agent that is.
+const wanted = new Map<string, string>()
+let pending: { prompt: string; effort: (typeof EFFORTS)[number] } | undefined
 let timer: { cancel: () => void } | undefined
 let drawnAt = 0
 // A reload empties the maps above: the tabs kept in the state fill them again.
@@ -330,7 +343,13 @@ async function showTab($: EngineInterface, tab: string): Promise<void> {
   await update($, agents, state => ({ ...state, tab, note: '' }))
   await refresh($)
   watch($)
-  await focusKeys($)
+
+  // The first tab is for typing a task; an agent's is for moving about.
+  if ((await read($, agents)).tab === NEW) {
+    await $.ui.focus({ requestId: PANE, key: 'task' }).catch(() => undefined)
+  } else {
+    await focusKeys($)
+  }
 }
 
 // A key the pane's strip heard: the tab beside this one, a tab by its
@@ -384,43 +403,28 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
   const description = firstLine(prompt.split(/\s+/).slice(0, 6).join(' '), 40)
   const model = MODEL_NAMES.find(one => one === state.model)
   const effort = EFFORTS.find(one => one === state.effort)
-  const failed = (error: unknown) => ({
-    deny:
-      error instanceof Error ? error.message : 'the agent could not be started',
-    agentId: undefined,
-  })
-  // An effort is said through the Agent tool, which alone takes one. Its
-  // call answers when the agent is under way; should it hold on until the
-  // agent ends instead, the pane goes on after a few seconds without it.
-  const soon = new Promise<{ deny?: string; agentId?: string }>(resolve => {
-    $.clock.after(4000, () => resolve({}))
-  })
-  const started: { deny?: string; agentId?: string } =
-    effort === undefined
-      ? await $.agent
-          .spawn({
-            prompt,
-            description,
-            subagentType: state.kind,
-            ...(model === undefined ? {} : { model }),
-          })
-          .catch(failed)
-      : await Promise.race([
-          $.tool
-            .call({
-              tool: 'Agent',
-              prompt,
-              description,
-              subagent_type: state.kind,
-              ...(model === undefined ? {} : { model }),
-              effort,
-            })
-            .then(done => ({ deny: done.deny, agentId: undefined }))
-            .catch(failed),
-          soon,
-        ])
+  // Starting an agent takes no effort, so the one chosen waits here for the
+  // agent's first turn, which names the agent it belongs to.
+  pending = effort === undefined ? undefined : { prompt, effort }
+
+  const started: { deny?: string; agentId?: string } = await $.agent
+    .spawn({
+      prompt,
+      description,
+      subagentType: state.kind,
+      ...(model === undefined ? {} : { model }),
+    })
+    .catch((error: unknown) => ({
+      deny:
+        error instanceof Error
+          ? error.message
+          : 'the agent could not be started',
+      agentId: undefined,
+    }))
 
   if (started.deny !== undefined) {
+    pending = undefined
+
     // Held back by a Stop: kept, and started once the person's next message
     // lets it.
     await update($, agents, now => ({
@@ -442,12 +446,19 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
 
   if (id !== undefined) {
     mine.add(id)
+    wanted.set(id, effort ?? '')
   }
 
+  pending = undefined
   await update($, agents, now => ({
     ...now,
     tab: id ?? now.tab,
     held: now.held === prompt ? '' : now.held,
+    tasks: id === undefined ? now.tasks : { ...now.tasks, [id]: prompt },
+    efforts:
+      id === undefined || effort === undefined
+        ? now.efforts
+        : { ...now.efforts, [id]: effort },
     note:
       id === undefined
         ? 'Started. Its tab appears once the engine lists it.'
@@ -455,6 +466,43 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
   }))
   await refresh($)
   await focusKeys($)
+}
+
+// An agent's turn begins. Where it is the one just started with an effort
+// chosen, the effort is its from the first request on.
+export async function agentTurnBegan(
+  $: EngineInterface,
+  agentId: string,
+  text: string,
+): Promise<void> {
+  if (pending === undefined || text.trim() !== pending.prompt) {
+    return
+  }
+
+  const { effort } = pending
+
+  pending = undefined
+  wanted.set(agentId, effort)
+  await update($, agents, now => ({
+    ...now,
+    efforts: { ...now.efforts, [agentId]: effort },
+  }))
+}
+
+// The effort chosen for an agent the pane started; undefined for any other.
+export async function effortFor(
+  $: EngineInterface,
+  agentId: string,
+): Promise<(typeof EFFORTS)[number] | undefined> {
+  let kept = wanted.get(agentId)
+
+  // After a reload the choice is in the state, read once for each agent.
+  if (kept === undefined) {
+    kept = (await read($, agents)).efforts[agentId] ?? ''
+    wanted.set(agentId, kept)
+  }
+
+  return EFFORTS.find(one => one === kept)
 }
 
 // Starts the agent a Stop held back, where there is one. Called when the
@@ -709,13 +757,46 @@ export const registerAgents = (on: On): void => {
 
       return (
         <Box flexDirection="column">
+          <Box flexDirection="column" marginTop={1}>
+            <Box flexDirection="row" columnGap={1}>
+              <Text color={accent} bold>
+                ■ NEW AGENT
+              </Text>
+              <Text dimColor>
+                say what it should do and press Enter. It works in the
+                background, in a tab of its own, while you carry on.
+              </Text>
+            </Box>
+            <Box paddingLeft={2}>
+              <Input
+                key="task"
+                label="Task:"
+                placeholder="for example: find where the login form is checked"
+                value=""
+                submitLabel="start"
+                autoFocus
+                onSubmit={typed => {
+                  void startAgent($, typed).catch(() => undefined)
+                }}
+              />
+            </Box>
+          </Box>
+          <Box flexDirection="row" columnGap={1} marginTop={1}>
+            <Text color={accent} bold>
+              ■ OPTIONS
+            </Text>
+            <Text dimColor>
+              not needed: left as they are, it is a normal agent like the ones
+              Claude starts
+            </Text>
+          </Box>
           {section(
             'KIND',
-            'what sort of agent',
+            'what it may do',
             state.kinds.map(kind =>
               choice(
                 `kind:${kind}`,
-                kind,
+                KIND_LABELS[kind] ?? kind,
                 state.kind === kind,
                 press(() => update($, agents, now => ({ ...now, kind }))),
               ),
@@ -746,18 +827,6 @@ export const registerAgents = (on: On): void => {
                 ),
             ),
           )}
-          <Box marginTop={1}>
-            <Input
-              key="task"
-              label="Task:"
-              placeholder="what the agent should do, then Enter"
-              value=""
-              submitLabel="start"
-              onSubmit={typed => {
-                void startAgent($, typed).catch(() => undefined)
-              }}
-            />
-          </Box>
           {state.held !== '' && (
             <Box flexDirection="column" marginTop={1}>
               <Box flexDirection="row" columnGap={1}>
@@ -812,7 +881,9 @@ export const registerAgents = (on: On): void => {
       const facts = [
         row.type,
         row.model,
-        row.effort === '' ? '' : `${row.effort} effort`,
+        (state.efforts[row.id] ?? row.effort) === ''
+          ? ''
+          : `${state.efforts[row.id] ?? row.effort} effort`,
         timeOf(row),
         row.tokens > 0 ? tokensText(row.tokens, row.window) : '',
       ].filter(part => part !== '')
@@ -824,6 +895,12 @@ export const registerAgents = (on: On): void => {
             <Text bold>{row.name}</Text>
             <Text dimColor>{facts.join(' · ')}</Text>
           </Box>
+          {(state.tasks[row.id] ?? '') !== '' && (
+            <Box paddingLeft={2} flexDirection="row" columnGap={1}>
+              <Text color={accent}>task</Text>
+              <Text>{firstLine(state.tasks[row.id] ?? '', 110)}</Text>
+            </Box>
+          )}
           {isActive(row.status) && row.label.trim() !== '' && (
             <Box paddingLeft={2} flexDirection="row" columnGap={1}>
               <Text color={accent}>now</Text>
@@ -899,15 +976,24 @@ export const registerAgents = (on: On): void => {
 
     const shown = state.list.find(one => one.id === state.tab)
     // Holds the keys when the pane opens: arrows, numbers, n and Enter.
-    const keyStrip = (Client: NonNullable<typeof terminal>['Client']) => (
-      <Client
-        key={KEYS}
-        module="../client/tabkeys.tsx"
-        props={{ color: accent, isNew: shown === undefined }}
-        height={1}
-        autoFocus
-      />
-    )
+    // On the first tab the task field has the keys instead.
+    const keyStrip = (Client: NonNullable<typeof terminal>['Client']) =>
+      shown === undefined ? (
+        <Client
+          key={KEYS}
+          module="../client/tabkeys.tsx"
+          props={{ color: accent, isNew: true }}
+          height={1}
+        />
+      ) : (
+        <Client
+          key={KEYS}
+          module="../client/tabkeys.tsx"
+          props={{ color: accent, isNew: false }}
+          height={1}
+          autoFocus
+        />
+      )
 
     return (
       <Box flexDirection="column" paddingX={1}>

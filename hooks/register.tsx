@@ -4,7 +4,9 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import {
+  agentTurnBegan,
   agentTurnDone,
+  effortFor,
   registerAgents,
   startAgents,
   startHeld,
@@ -119,8 +121,14 @@ export const register: Register = (on, options) => {
 
   // Known so that Enter on one of the mod's commands can run it at once
   // while a turn is under way.
-  on('turn.start', ($, e, next) => {
+  on('turn.start', async ($, e, next) => {
     turnBegan(e.agentId)
+
+    // An agent's own turn: the effort chosen for it in the pane is bound to
+    // it before its first request.
+    if (e.agentId !== undefined) {
+      await agentTurnBegan($, e.agentId, e.text).catch(() => undefined)
+    }
 
     // An agent a Stop held back starts now that the person's message is in:
     // a moment later, so it is no part of this turn's own start.
@@ -131,6 +139,17 @@ export const register: Register = (on, options) => {
     }
 
     return next(e)
+  })
+
+  // An agent started from the pane with an effort chosen thinks that hard:
+  // each of its requests carries it. Every other request goes as it came.
+  on('turn.step', async function* ($, e, next) {
+    const effort =
+      e.agentId === undefined
+        ? undefined
+        : await effortFor($, e.agentId).catch(() => undefined)
+
+    return yield* next(effort === undefined ? e : { ...e, effort })
   })
 
   on('turn.complete', async ($, e, next) => {

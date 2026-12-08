@@ -130,7 +130,7 @@ export const guideSections = (keys: GuideKeys): Section[] => [
       ['left | right', 'in that pane: the tab before, the tab after'],
       ['1-9, n, Enter', 'jump to an agent, the first tab, the field to type in'],
       ['in a tab', 'what the agent is doing, its answer, tell it, stop it'],
-      ['first tab', 'the kind of agent, its model and its thinking effort'],
+      ['first tab', 'type a task, Enter starts it; kind, model and effort are optional'],
     ],
   },
   {

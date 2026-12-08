@@ -49,12 +49,24 @@ const TabKeys: ClientModule<TabKeysProps> = (props, surface) => {
     </Box>
   )
 
+  // On the first tab the task field has the keys, so its keys are named.
+  if (props.isNew) {
+    return (
+      <Box flexDirection="row" columnGap={2}>
+        {hint('type', 'the task')}
+        {hint('Enter', 'start the agent')}
+        {hint('Tab', 'options and tabs')}
+        {hint('Esc', 'close')}
+      </Box>
+    )
+  }
+
   return (
     <Box flexDirection="row" columnGap={2}>
       {hint('← →', 'switch tabs')}
       {hint('1-9', 'jump to an agent')}
-      {hint('n', 'new')}
-      {hint('Enter', props.isNew ? 'type a task' : 'write to it')}
+      {hint('n', 'new agent')}
+      {hint('Enter', 'write to it')}
       {hint('Tab', 'buttons')}
       {hint('Esc', 'close')}
     </Box>
