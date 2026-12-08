@@ -527,6 +527,9 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   expect(await pane.find({ type: 'Text', text: /^Find the slow query$/ })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: /high effort/ })).toBeDefined()
   expect(await pane.find({ key: 'stop' })).toBeDefined()
+  // The "Tell it" field has the same + and mic as the task field.
+  expect(await pane.find({ key: 'tell:attach' })).toBeDefined()
+  expect(await pane.find({ key: 'tell:mic' })).toBeDefined()
 
   await pane.input({ key: 'tell', text: 'Only the orders table' })
   expect(told).toEqual(['Only the orders table'])

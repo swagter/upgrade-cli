@@ -142,6 +142,14 @@ export type UpgradePackAgentsBadge = {
   light: '' | 'working' | 'attention'
 }
 
+// The "Tell it" field of an agent's tab: the agent it is for, what was
+// spoken into it and the files that go with the message.
+export type UpgradePackAgentsTell = {
+  to: string
+  draft: string
+  files: { path: string; name: string; size: number }[]
+}
+
 // The Wispr Flow setup guide: whose steps it shows, and its last word.
 export type UpgradePackSetup = {
   system: 'mac' | 'windows'
@@ -160,6 +168,7 @@ declare module 'claude-code' {
       setup: Shaped<UpgradePackSetup>
       agents: Shaped<UpgradePackAgents>
       agentsBadge: Shaped<UpgradePackAgentsBadge>
+      agentsTell: Shaped<UpgradePackAgentsTell>
       prefs: Shaped<UpgradePackPrefs>
       usage: Shaped<UpgradePackUsage>
       ask: Shaped<UpgradePackAsk | null>

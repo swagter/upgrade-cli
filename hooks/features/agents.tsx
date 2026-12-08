@@ -88,6 +88,18 @@ const listening = atom(
   { shape: 'listening-1' },
 )
 
+// What the "Tell it" field of an agent's tab holds: the agent it is for, the
+// text spoken into it and the files that go with the message.
+const tell = atom(
+  { plugin: '1up', key: 'agentsTell' } as const,
+  {
+    to: '',
+    draft: '',
+    files: [],
+  },
+  { shape: 'tell-1' },
+)
+
 // The kinds Claude Code ships, in plain words.
 const KIND_LABELS: Record<string, string> = {
   'general-purpose': 'General: any task',
@@ -226,6 +238,9 @@ let drawnAt = 0
 let isOpen = false
 // What the task field holds, as it was last typed or spoken into.
 let taskText = ''
+// The same for the field that tells an agent something.
+let tellText = ''
+let tellFor = ''
 // A reload empties the maps above: the tabs kept in the state fill them again.
 let isSeeded = false
 
@@ -564,13 +579,30 @@ async function attachToTask($: EngineInterface): Promise<void> {
     () => [],
   )
   const state = await read($, agents)
+  const { added, skipped } = await checkFiles($, picked, state.files)
+
+  await update($, agents, now => ({
+    ...now,
+    files: [...now.files, ...added],
+    note: skipped.length === 0 ? '' : `Left out: ${skipped.join(', ')}.`,
+  }))
+  await focusTask($)
+}
+
+// The files chosen in the picker that may go along, beside the ones already
+// there, and why the others were left out.
+async function checkFiles(
+  $: EngineInterface,
+  picked: readonly string[],
+  already: readonly { path: string }[],
+): Promise<{ added: { path: string; name: string; size: number }[]; skipped: string[] }> {
   const added: { path: string; name: string; size: number }[] = []
   const skipped: string[] = []
 
   for (const path of picked) {
     const name = path.split(/[\\/]/).pop() ?? path
 
-    if ([...state.files, ...added].some(file => file.path === path)) {
+    if ([...already, ...added].some(file => file.path === path)) {
       continue
     }
 
@@ -580,19 +612,72 @@ async function attachToTask($: EngineInterface): Promise<void> {
       skipped.push(`${name} is not a file`)
     } else if (stat.size > FILE_MB_MOST * 1_048_576) {
       skipped.push(`${name} is over ${FILE_MB_MOST} MB`)
-    } else if (state.files.length + added.length >= FILES_MOST) {
+    } else if (already.length + added.length >= FILES_MOST) {
       skipped.push(`${name} is past the ${FILES_MOST} file limit`)
     } else {
       added.push({ path, name, size: stat.size })
     }
   }
 
-  await update($, agents, now => ({
-    ...now,
-    files: [...now.files, ...added],
-    note: skipped.length === 0 ? '' : `Left out: ${skipped.join(', ')}.`,
+  return { added, skipped }
+}
+
+async function focusTell($: EngineInterface): Promise<void> {
+  await $.ui.focus({ requestId: PANE, key: 'tell' }).catch(() => undefined)
+}
+
+// The mic beside the "Tell it" field: what is said lands in that field.
+async function putTell(
+  $: EngineInterface,
+  id: string,
+  said: string,
+): Promise<boolean> {
+  const before = tellFor === id ? tellText : ''
+  const next = `${before}${spoken(said, before)}`
+
+  tellText = next
+  tellFor = id
+  await update($, tell, now => ({
+    to: id,
+    draft: next,
+    files: now.to === id ? now.files : [],
   }))
-  await focusTask($)
+  await focusTell($)
+
+  return true
+}
+
+async function speakTell(
+  $: EngineInterface,
+  options: PluginOptions,
+  id: string,
+): Promise<void> {
+  const said = await dictateInto(
+    $,
+    options,
+    () => focusTell($),
+    heard => putTell($, id, heard),
+  ).catch(() => 'The mic could not be started.')
+
+  await say($, said)
+}
+
+// The file picker beside the "Tell it" field.
+async function attachToTell($: EngineInterface, id: string): Promise<void> {
+  const picked = await pickFiles($, 'Attach files for the agent').catch(
+    () => [],
+  )
+  const now = await read($, tell)
+  const already = now.to === id ? now.files : []
+  const { added, skipped } = await checkFiles($, picked, already)
+
+  await update($, tell, () => ({
+    to: id,
+    draft: tellFor === id ? tellText : '',
+    files: [...already, ...added],
+  }))
+  await say($, skipped.length === 0 ? '' : `Left out: ${skipped.join(', ')}.`)
+  await focusTell($)
 }
 
 // Starts an agent on a task, in the background, and shows its tab.
@@ -744,13 +829,26 @@ async function tellAgent(
   id: string,
   text: string,
 ): Promise<void> {
-  if (text.trim() === '') {
+  const held = await read($, tell)
+  const files = held.to === id ? held.files : []
+
+  if (text.trim() === '' && files.length === 0) {
     return
   }
 
+  const message = withFiles(
+    text.trim() === '' ? 'Read the attached files.' : text.trim(),
+    files,
+  )
   const sent = await $.session
-    .send({ to: { agentId: id }, text: text.trim() })
+    .send({ to: { agentId: id }, text: message })
     .catch(() => ({ isDelivered: false as const, reason: 'it could not be reached' }))
+
+  if (sent.isDelivered) {
+    tellText = ''
+    tellFor = ''
+    await update($, tell, () => ({ to: '', draft: '', files: [] }))
+  }
 
   await say($, sent.isDelivered ? 'Sent.' : `Not sent: ${sent.reason}`)
   await refresh($)
@@ -970,6 +1068,11 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
     const terminal = e.surface === 'terminal' ? $.ui.resolve(e) : undefined
     const state = await read($, agents)
     const isListening = await read($, listening).catch(() => false)
+    const told = await read($, tell).catch(() => ({
+      to: '',
+      draft: '',
+      files: [] as { path: string; name: string; size: number }[],
+    }))
     const accent = getAccent()
     const tint = getTint()
 
@@ -1023,6 +1126,63 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
       </Button>
     )
 
+    // The + and mic buttons left of a text field, as by the prompt. An Input
+    // with no width in cells around it takes the whole row and pushes the
+    // buttons out of sight, so the field gets what the buttons leave:
+    // the pane's two margins, the indent, two 3-cell buttons and their gaps.
+    const fieldWidth = Math.max(20, e.props.bodyColumns - 4 - 2 - 8 - 2)
+    const sideButton = (
+      key: string,
+      glyph: string,
+      color: string,
+      onPress: () => void,
+    ) => (
+      <Button key={key} plain onPress={onPress}>
+        <Text color={color} backgroundColor={tint}>
+          {` ${glyph} `}
+        </Text>
+      </Button>
+    )
+    const withButtons = (
+      prefix: string,
+      onAttach: () => void,
+      onMic: () => void,
+      field: RenderChildren,
+    ) => (
+      <Box flexDirection="row" columnGap={1}>
+        <Box flexDirection="row" columnGap={1} flexShrink={0}>
+          {sideButton(`${prefix}:attach`, '+', C.blue, onAttach)}
+          {sideButton(`${prefix}:mic`, isListening ? '■' : '●', accent, onMic)}
+        </Box>
+        <Box width={fieldWidth} flexShrink={1}>
+          {field}
+        </Box>
+      </Box>
+    )
+    const fileChips = (
+      prefix: string,
+      files: readonly { path: string; name: string; size: number }[],
+      onDrop: (path: string) => void,
+    ) =>
+      files.length > 0 && (
+        <Box paddingLeft={2} flexDirection="row" columnGap={1} flexWrap="wrap">
+          {files.map(file => (
+            <Button
+              key={`${prefix}:${file.path}`}
+              plain
+              onPress={() => onDrop(file.path)}
+            >
+              <Text color={C.blue} backgroundColor={tint}>
+                {` ▪ ${file.name} `}
+              </Text>
+              <Text dimColor backgroundColor={tint}>
+                {`${fileSize(file.size)} ✕ `}
+              </Text>
+            </Button>
+          ))}
+        </Box>
+      )
+
     const section = (title: string, hint: string, items: RenderChildren) => (
       <Box flexDirection="column" marginTop={1}>
         <Box flexDirection="row" columnGap={1}>
@@ -1075,14 +1235,11 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
                 background, in a tab of its own, while you carry on.
               </Text>
             </Box>
-            <Box paddingLeft={2} flexDirection="row" columnGap={1}>
-              {action(
-                'task:mic',
-                isListening ? '■ stop' : 'mic',
+            <Box paddingLeft={2}>
+              {withButtons(
+                'task',
+                press(() => attachToTask($)),
                 press(() => speakTask($, options)),
-              )}
-              {action('task:attach', '+ file', press(() => attachToTask($)))}
-              <Box flexGrow={1}>
                 <Input
                   key="task"
                   label="Task:"
@@ -1096,39 +1253,22 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
                   onSubmit={typed => {
                     void startAgent($, typed).catch(() => undefined)
                   }}
-                />
-              </Box>
+                />,
+              )}
             </Box>
             {isListening && (
               <Box paddingLeft={2}>
                 <Text dimColor>
-                  listening: speak, it ends when you pause or press stop
+                  listening: speak, it ends when you pause or press ■
                 </Text>
               </Box>
             )}
-            {state.files.length > 0 && (
-              <Box paddingLeft={2} flexDirection="row" columnGap={1} flexWrap="wrap">
-                {state.files.map(file => (
-                  <Button
-                    key={`file:${file.path}`}
-                    plain
-                    onPress={press(() =>
-                      update($, agents, now => ({
-                        ...now,
-                        files: now.files.filter(one => one.path !== file.path),
-                      })),
-                    )}
-                  >
-                    <Text color={C.blue} backgroundColor={tint}>
-                      {` ▪ ${file.name} `}
-                    </Text>
-                    <Text dimColor backgroundColor={tint}>
-                      {`${fileSize(file.size)} ✕ `}
-                    </Text>
-                  </Button>
-                ))}
-              </Box>
-            )}
+            {fileChips('file', state.files, path => {
+              void update($, agents, now => ({
+                ...now,
+                files: now.files.filter(one => one.path !== path),
+              })).catch(() => undefined)
+            })}
           </Box>
           <Box flexDirection="row" columnGap={1} marginTop={1}>
             <Text dimColor>■ OPTIONS</Text>
@@ -1321,17 +1461,32 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             </Box>
           )}
           <Box marginTop={1}>
-            <Input
-              key="tell"
-              label="Tell it:"
-              placeholder="a message for this agent, then Enter"
-              value=""
-              submitLabel="send"
-              onSubmit={typed => {
-                void tellAgent($, row.id, typed).catch(() => undefined)
-              }}
-            />
+            {withButtons(
+              'tell',
+              press(() => attachToTell($, row.id)),
+              press(() => speakTell($, options, row.id)),
+              <Input
+                key="tell"
+                label="Tell it:"
+                placeholder="a message for this agent, then Enter"
+                value={told.to === row.id ? told.draft : ''}
+                submitLabel="send"
+                onInput={typed => {
+                  tellText = typed
+                  tellFor = row.id
+                }}
+                onSubmit={typed => {
+                  void tellAgent($, row.id, typed).catch(() => undefined)
+                }}
+              />,
+            )}
           </Box>
+          {fileChips('tellfile', told.to === row.id ? told.files : [], path => {
+            void update($, tell, now => ({
+              ...now,
+              files: now.files.filter(one => one.path !== path),
+            })).catch(() => undefined)
+          })}
           <Box flexDirection="row" columnGap={3} marginTop={1}>
             {(isActive(row.status) || row.status === 'idle') &&
               action('stop', 'Stop it', press(() => stopAgent($, row.id)))}
