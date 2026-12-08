@@ -16,7 +16,7 @@ import {
   hasFineGlyphs,
 } from '../lib/look'
 import { getPlaces, pickFiles, pixelGrid } from '../lib/os'
-import { crossFace, isPicture, THUMB_SIDE, thumbRows } from '../lib/thumb'
+import { isPicture, THUMB_SIDE, thumbRows } from '../lib/thumb'
 import { NAME } from './guide'
 import { dictateInto, spoken } from './mic'
 
@@ -2787,23 +2787,17 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
               ),
             )}
           </Box>
-          {/* The pane's own close button, at the right end of the row. A cell
-              is twice as tall as it is wide, so two cells are a square; its
-              cross is drawn in block pixels, which fill the two cells evenly
-              (a wide letter comes from a fallback font and sits to one
-              side). Claude Code's own mark on the frame is not the mod's. */}
-          <Box flexShrink={0} marginLeft={1}>
-            <Button
-              key="pane:close"
-              plain
-              label="close the agents pane"
-              hover={{ scope: 'pane:close', inverse: true }}
-              onPress={press(() => $.ui.close({ id: PANE }))}
-            >
-              <Text color={getButtonInk()} backgroundColor={grey}>
-                {crossFace(isFine)}
-              </Text>
-            </Button>
+          {/* The pane's own close button, at the right end of the row,
+              drawn as the + and the mic are: a cross with a cell at each
+              side. Claude Code's own mark on the frame is not the mod's. */}
+          <Box flexDirection="row" flexShrink={0} marginLeft={1}>
+            {control(
+              'pane:close',
+              'close the agents pane',
+              ' ✕ ',
+              getButtonInk(),
+              press(() => $.ui.close({ id: PANE })),
+            )}
           </Box>
         </Box>
         {terminal !== undefined && keyStrip(terminal.Client)}

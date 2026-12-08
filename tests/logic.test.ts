@@ -17,7 +17,6 @@ import {
   withFiles,
 } from '../hooks/features/agents'
 import { LINK_RULE } from '../hooks/features/rules'
-import { crossFace, octantAt } from '../hooks/lib/thumb'
 import {
   commandOf,
   feedTail,
@@ -1180,14 +1179,4 @@ test('a conversation is kept from its end, and a kept tab is read with care', ()
     cwd: '/work',
     savedAt: 12,
   })
-})
-
-test('the close button is a cross of block pixels, two cells wide', () => {
-  // Coarse: the two quarter blocks whose filled corners meet in the middle.
-  expect(crossFace(false)).toBe('▚▞')
-  // Fine: two characters, the left half and its mirror.
-  expect([...crossFace(true)]).toHaveLength(2)
-  expect(crossFace(true)).toBe(`${octantAt(105)}${octantAt(150)}`)
-  expect(octantAt(105)).not.toBe(octantAt(150))
-  expect(octantAt(0)).toBe(' ')
 })
