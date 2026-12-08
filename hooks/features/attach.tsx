@@ -1016,7 +1016,8 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
       face: string,
       color: string,
       onPress: () => void,
-      // A dot in the button's last cell, in this color.
+      // A dot ahead of the face, in this color: the face's own blank is
+      // the room between the two.
       light?: string,
     ) => [
       <Text color={grey} inverse hover={{ scope: key, color }}>
@@ -1029,14 +1030,14 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
         hover={{ scope: key, inverse: true }}
         onPress={onPress}
       >
-        <Text color={color} backgroundColor={grey}>
-          {face}
-        </Text>
         {light !== undefined && (
           <Text color={light} backgroundColor={grey}>
             ●
           </Text>
         )}
+        <Text color={color} backgroundColor={grey}>
+          {face}
+        </Text>
       </Button>,
       <Text color={grey} hover={{ scope: key, color }}>
         ▉
@@ -1084,9 +1085,7 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
                   : agentTabs.light === 'working'
                     ? 'agents at work'
                     : 'agents',
-                agentTabs.light === ''
-                  ? ` ${isFine ? '◫' : '≡'} `
-                  : ` ${isFine ? '◫' : '≡'}`,
+                ` ${isFine ? '◫' : '≡'} `,
                 ink,
                 () => {
                   void openAgents($).catch(() => undefined)

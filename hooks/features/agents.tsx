@@ -7,8 +7,13 @@ import type {
   RenderChildren,
 } from 'claude-code'
 
-import { C, fileSize, isChord, parseChord } from '../lib/format'
-import { getAccent, getTint } from '../lib/look'
+import { C, fileSize, isChord, parseChord, textOption } from '../lib/format'
+import {
+  getAccent,
+  getButtonInk,
+  getButtonTint,
+  getTint,
+} from '../lib/look'
 import { getPlaces, pickFiles } from '../lib/os'
 import { NAME } from './guide'
 import { dictateInto, spoken } from './mic'
@@ -26,9 +31,14 @@ const TICK_MS = 2500
 // once the pane has not been drawn for this long; the next press resumes it.
 const UNSEEN_MS = 30 * 60_000
 const ABOUT = 'Run several agents and watch each in its own tab'
-const FEED_LINES = 14
-const ANSWER_LINES = 24
+// How much of an agent's conversation its tab holds: the last messages,
+// each cut where it runs very long, and so many rows in all.
+const FEED_MESSAGES = 30
+const MESSAGE_ROWS = 80
+const FEED_ENTRIES = 160
 // What a task can carry along, and how many closed tabs are remembered.
+// More than any window has, so the dock is as wide as it may be.
+const DOCK_COLUMNS = 400
 const FILES_MOST = 10
 const FILE_MB_MOST = 25
 const CLEARED_MOST = 200
@@ -66,10 +76,11 @@ const agents = atom(
     unread: [],
     draft: '',
     files: [],
+    isActivityOpen: false,
     now: 0,
     note: '',
   },
-  { shape: 'agents-4' },
+  { shape: 'agents-5' },
 )
 
 // What the agents button by the prompt shows: how many tabs there are, and
@@ -100,16 +111,25 @@ const tell = atom(
   { shape: 'tell-1' },
 )
 
-// The kinds Claude Code ships, in plain words.
-const KIND_LABELS: Record<string, string> = {
-  'general-purpose': 'General: any task',
-  Explore: 'Explore: searches and reads, changes nothing',
-  Plan: 'Plan: works out an approach, changes nothing',
+// The kinds Claude Code ships, in a word or two.
+const KIND_SHORT: Record<string, string> = {
+  'general-purpose': 'General',
+  Explore: 'Explore, reads only',
+  Plan: 'Plan, reads only',
+}
+
+// The mic button's face while it listens, as by the prompt.
+const PAUSE_FACE = '\u2590 \u258c'
+
+// The choice after this one, round to the first: what a press on a setting
+// moves it to.
+export function nextOf<T>(all: readonly T[], now: T): T {
+  return all[(Math.max(0, all.indexOf(now)) + 1) % all.length] ?? now
 }
 
 const MODEL_NAMES = ['fable', 'opus', 'sonnet', 'haiku'] as const
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-const SAME = 'Same as this session'
+const SAME = "this session's"
 
 const MODELS: readonly (readonly [string, string])[] = [
   ['', SAME],
@@ -203,24 +223,59 @@ type Said = {
   }[]
 }
 
-// What an agent did lately, oldest first: what it said, each tool it used,
-// and what it was told.
+// One message, cut where it runs very long. It opens with a letter saying
+// whose it is (u: what the agent was told, a: what it said), which the pane
+// draws by and does not show.
+export const feedBlock = (kind: 'u' | 'a', text: string): string => {
+  const rows = text.trim().split(/\r?\n/)
+  const kept = rows.slice(0, MESSAGE_ROWS).join('\n')
+
+  return rows.length > MESSAGE_ROWS
+    ? `${kind}${kept}\n\n… ${rows.length - MESSAGE_ROWS} more lines`
+    : `${kind}${kept}`
+}
+
+// An agent's conversation as the main chat shows one, oldest first: what
+// it was told, what it said in full, and each tool it used (entries opening
+// with t).
 export const feedOf = (messages: readonly Said[]): string[] =>
   messages
     .flatMap(message => [
       ...(message.text.trim() === ''
         ? []
-        : [
-            message.role === 'assistant'
-              ? firstLine(message.text, 100)
-              : `→ ${firstLine(message.text, 96)}`,
-          ]),
+        : [feedBlock(message.role === 'user' ? 'u' : 'a', message.text)]),
       ...message.toolUses.map(
         use =>
-          `▸ ${describeUse(use.tool, use.input)}${use.isError === true ? '  ✗' : ''}`,
+          `t▸ ${describeUse(use.tool, use.input)}${use.isError === true ? '  ✗' : ''}`,
       ),
     ])
-    .slice(-FEED_LINES)
+    .slice(-FEED_ENTRIES)
+
+// A conversation in the pieces the pane draws: what was told, what was
+// said, and each run of steps taken in between as one piece, which folds.
+export type FeedPiece =
+  | { kind: 'u' | 'a'; text: string }
+  | { kind: 't'; steps: string[] }
+
+export const feedPieces = (feed: readonly string[]): FeedPiece[] => {
+  const pieces: FeedPiece[] = []
+
+  for (const entry of feed) {
+    const last = pieces.at(-1)
+    // A step is kept without the mark it opens with.
+    const step = entry.slice(1).replace(/^▸ /, '')
+
+    if (!entry.startsWith('t')) {
+      pieces.push({ kind: entry.startsWith('u') ? 'u' : 'a', text: entry.slice(1) })
+    } else if (last !== undefined && last.kind === 't') {
+      last.steps.push(step)
+    } else {
+      pieces.push({ kind: 't', steps: [step] })
+    }
+  }
+
+  return pieces
+}
 
 // The answers agents gave, by agent, for as long as the mod stays loaded.
 const answers = new Map<string, string>()
@@ -389,18 +444,21 @@ async function look($: EngineInterface): Promise<void> {
   } else if (isOpen) {
     // What it did and said is read only while somebody can see it.
     const rows = await $.session
-      .messages({ agentId: shown.id, last: FEED_LINES })
+      .messages({ agentId: shown.id, last: FEED_MESSAGES })
       .catch(() => undefined)
     const said: readonly Said[] =
       rows === undefined || 'deny' in rows ? [] : rows
+    const last =
+      said.findLast(one => one.role === 'assistant' && one.text.trim() !== '')
+        ?.text ?? ''
 
     feed = feedOf(said)
-    answer =
-      answers.get(shown.id) ??
-      (isActive(shown.status)
-        ? ''
-        : (said.findLast(one => one.role === 'assistant' && one.text.trim() !== '')
-            ?.text ?? ''))
+    answer = answers.get(shown.id) ?? (isActive(shown.status) ? '' : last)
+
+    // Its answer closes the conversation, where the messages do not hold it.
+    if (answer.trim() !== '' && answer.trim() !== last.trim()) {
+      feed = [...feed, feedBlock('a', answer)]
+    }
   }
 
   const isLive = list.some(one => isActive(one.status))
@@ -483,6 +541,11 @@ async function focusTask($: EngineInterface): Promise<void> {
   await $.ui.focus({ requestId: PANE, key: 'task' }).catch(() => undefined)
 }
 
+// The newest of what the tab holds is at the bottom: that is what shows.
+async function showEnd($: EngineInterface): Promise<void> {
+  await $.ui.scroll({ in: PANE, to: 'end' }).catch(() => undefined)
+}
+
 // The first tab is for typing a task; an agent's is for moving about.
 async function focusShown($: EngineInterface): Promise<void> {
   if ((await read($, agents)).tab === NEW) {
@@ -497,6 +560,7 @@ async function showTab($: EngineInterface, tab: string): Promise<void> {
   await refresh($)
   watch($)
   await focusShown($)
+  await showEnd($)
 }
 
 // A key the pane's strip heard: the tab beside this one, a tab by its
@@ -523,6 +587,15 @@ export async function agentsKey(
     await $.ui
       .focus({ requestId: PANE, key: state.tab === NEW ? 'task' : 'tell' })
       .catch(() => undefined)
+  }
+}
+
+// The tab of the agent at a place in the row, counted from 1.
+async function jumpTab($: EngineInterface, place: number): Promise<void> {
+  const row = (await read($, agents)).list[place - 1]
+
+  if (row !== undefined) {
+    await showTab($, row.id)
   }
 }
 
@@ -850,8 +923,12 @@ async function tellAgent(
     await update($, tell, () => ({ to: '', draft: '', files: [] }))
   }
 
-  await say($, sent.isDelivered ? 'Sent.' : `Not sent: ${sent.reason}`)
+  // What was sent shows in the conversation; only a failure is said.
+  await say($, sent.isDelivered ? '' : `Not sent: ${sent.reason}`)
   await refresh($)
+  // The field keeps the keys: the next message can be typed at once.
+  await focusTell($)
+  await showEnd($)
 }
 
 async function stopAgent($: EngineInterface, id: string): Promise<void> {
@@ -978,7 +1055,9 @@ export async function openAgents($: EngineInterface): Promise<boolean> {
     focus: true,
     closeOnEscape: true,
     placement: 'full',
-    columns: 120,
+    // Out of the full seat the pane sits in a dock beside the transcript.
+    // Claude Code caps a dock at 45% of the window: this asks for all of it.
+    columns: DOCK_COLUMNS,
     rows: 36,
   })
 
@@ -1062,8 +1141,39 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
     )
   }
 
+  // alt and a number is that agent's tab, where the pane sits in a dock.
+  for (const place of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
+    const chord = parseChord(`alt+${place}`)
+
+    if (chord === undefined) {
+      continue
+    }
+
+    on(
+      'ui.key',
+      { component: 'Pane', requestId: PANE, key: chord.key },
+      ($, e, next) => {
+        if (!isChord(e, chord)) {
+          return next(e)
+        }
+
+        void jumpTab($, place).catch(() => undefined)
+
+        return {}
+      },
+    )
+  }
+
+  const micSymbol = textOption(options, 'micSymbol', '●')
+  // An emoji takes two cells, so it gets one blank less after it.
+  const micFace = [...micSymbol].some(
+    one => (one.codePointAt(0) ?? 0) >= 0x1f000,
+  )
+    ? `${micSymbol} `
+    : ` ${micSymbol} `
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Input, Text } = $.ui.resolve(e)
+    const { Box, Button, Input, Markdown, Text } = $.ui.resolve(e)
     // The strip that hears the keys is the terminal's.
     const terminal = e.surface === 'terminal' ? $.ui.resolve(e) : undefined
     const state = await read($, agents)
@@ -1104,20 +1214,6 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
       </Button>
     )
 
-    const choice = (
-      key: string,
-      label: string,
-      isOn: boolean,
-      onPress: () => void,
-    ) => (
-      <Button key={key} plain onPress={onPress}>
-        <Text color={isOn ? accent : C.blue}>{isOn ? '■ ' : '▪ '}</Text>
-        <Text color={isOn ? accent : C.blue} bold={isOn}>
-          {label}
-        </Text>
-      </Button>
-    )
-
     const action = (key: string, label: string, onPress: () => void) => (
       <Button key={key} plain onPress={onPress}>
         <Text color={accent} backgroundColor={tint}>
@@ -1126,36 +1222,63 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
       </Button>
     )
 
-    // The + and mic buttons left of a text field, as by the prompt. An Input
-    // with no width in cells around it takes the whole row and pushes the
-    // buttons out of sight, so the field gets what the buttons leave:
-    // the pane's two margins, the indent, two 3-cell buttons and their gaps.
-    const fieldWidth = Math.max(20, e.props.bodyColumns - 4 - 2 - 8 - 2)
-    const sideButton = (
+    // A control as the main prompt draws its + and mic: three cells on grey,
+    // and a cell at each side that carries the grey out to the edge and
+    // takes the button's color while the pointer is over it.
+    const grey = getButtonTint()
+    const control = (
       key: string,
-      glyph: string,
+      label: string,
+      face: string,
       color: string,
       onPress: () => void,
-    ) => (
-      <Button key={key} plain onPress={onPress}>
-        <Text color={color} backgroundColor={tint}>
-          {` ${glyph} `}
+    ) => [
+      <Text color={grey} inverse hover={{ scope: key, color }}>
+        ▏
+      </Text>,
+      <Button
+        key={key}
+        plain
+        label={label}
+        hover={{ scope: key, inverse: true }}
+        onPress={onPress}
+      >
+        <Text color={color} backgroundColor={grey}>
+          {face}
         </Text>
-      </Button>
-    )
+      </Button>,
+      <Text color={grey} hover={{ scope: key, color }}>
+        ▉
+      </Text>,
+    ]
+
+    // A text field with the + and the mic to its left. A field with no width
+    // in cells takes the whole row and pushes the buttons out of sight, so it
+    // gets what they leave: the pane's two margins, two controls of five
+    // cells, and the gap. The field comes first in the tree and the row is
+    // drawn from its far end, so the buttons stand on the left while the
+    // element before the field is whatever is above: Up from the field goes
+    // there, not through the buttons.
+    const fieldWidth = Math.max(20, e.props.bodyColumns - 2 - 10 - 2)
     const withButtons = (
       prefix: string,
       onAttach: () => void,
       onMic: () => void,
       field: RenderChildren,
     ) => (
-      <Box flexDirection="row" columnGap={1}>
-        <Box flexDirection="row" columnGap={1} flexShrink={0}>
-          {sideButton(`${prefix}:attach`, '+', C.blue, onAttach)}
-          {sideButton(`${prefix}:mic`, isListening ? '■' : '●', accent, onMic)}
-        </Box>
+      <Box flexDirection="row-reverse" justifyContent="flex-end" columnGap={1}>
         <Box width={fieldWidth} flexShrink={1}>
           {field}
+        </Box>
+        <Box flexDirection="row" flexShrink={0}>
+          {control(`${prefix}:attach`, 'attach files', ' + ', getButtonInk(), onAttach)}
+          {control(
+            `${prefix}:mic`,
+            isListening ? 'stop listening' : 'dictate',
+            isListening ? PAUSE_FACE : micFace,
+            accent,
+            onMic,
+          )}
         </Box>
       </Box>
     )
@@ -1165,7 +1288,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
       onDrop: (path: string) => void,
     ) =>
       files.length > 0 && (
-        <Box paddingLeft={2} flexDirection="row" columnGap={1} flexWrap="wrap">
+        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
           {files.map(file => (
             <Button
               key={`${prefix}:${file.path}`}
@@ -1183,16 +1306,22 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
         </Box>
       )
 
-    const section = (title: string, hint: string, items: RenderChildren) => (
-      <Box flexDirection="column" marginTop={1}>
-        <Box flexDirection="row" columnGap={1}>
-          <Text dimColor>{`■ ${title}`}</Text>
-          <Text dimColor>{hint}</Text>
-        </Box>
-        <Box flexDirection="row" columnGap={3} paddingLeft={2} flexWrap="wrap">
-          {items}
-        </Box>
-      </Box>
+    // One setting of the next agent, in the row under the task field: its
+    // name in grey, what it is set to in color. A press moves it on.
+    const setting = (
+      key: string,
+      name: string,
+      value: string,
+      onPress: () => void,
+    ) => (
+      <Button key={key} plain onPress={onPress}>
+        <Text dimColor backgroundColor={tint}>
+          {` ${name} `}
+        </Text>
+        <Text color={accent} backgroundColor={tint}>
+          {`${value} `}
+        </Text>
+      </Button>
     )
 
     // The line that moves while an agent works: its mark turns and its
@@ -1204,199 +1333,183 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
       seconds: number,
       detail: string,
     ) => (
-      <Box paddingLeft={2}>
-        <Client
-          key={`working:${id}`}
-          module="../client/working.tsx"
-          props={{ id, color: accent, text, seconds, detail }}
-          height={1}
-        />
-      </Box>
+      <Client
+        key={`working:${id}`}
+        module="../client/working.tsx"
+        props={{ id, color: accent, text, seconds, detail }}
+        height={1}
+      />
     )
     const secondsOf = (row: AgentRow): number =>
       Math.max(0, Math.floor((state.now - row.startTime) / 1000))
 
     const timeOf = (row: AgentRow): string =>
-      `${row.status}${isActive(row.status) ? ` ${elapsed(state.now - row.startTime)}` : ''}`
+      `${row.status === 'killed' ? 'stopped' : row.status}${isActive(row.status) ? ` ${elapsed(state.now - row.startTime)}` : ''}`
 
-    // The tab that starts an agent, with every agent at a glance under it.
-    const starting = () => {
-      const running = state.list.filter(one => isActive(one.status)).length
+    const shown = state.list.find(one => one.id === state.tab)
+    const running = state.list.filter(one => isActive(one.status)).length
+    const hasEnded = state.list.some(one => !isActive(one.status))
 
-      return (
-        <Box flexDirection="column">
+    // The pane is laid out as the main chat is: what there is to read stacks
+    // up and scrolls, how things stand comes under it, and the field to type
+    // in stays at the bottom.
+
+    // The first tab, the part that scrolls: every agent at a glance. A row
+    // opens its agent's tab.
+    const startingBody = () => (
+      <Box flexDirection="column">
+        <Box flexDirection="column" marginTop={1}>
+          {state.list.length > 0 && (
+            <Box flexDirection="row" columnGap={2}>
+              <Text dimColor>
+                {`■ AGENTS ${running} at work, ${state.list.length} in all`}
+              </Text>
+              {hasEnded &&
+                action('clear', 'Close finished tabs', press(() => clearEnded($)))}
+            </Box>
+          )}
+          {state.list.map((row, index) => (
+            <Box paddingLeft={2}>
+              <Button
+                key={`row:${row.id}`}
+                plain
+                onPress={press(() => showTab($, row.id))}
+              >
+                <Text
+                  color={
+                    state.unread.includes(row.id)
+                      ? C.yellow
+                      : colorOf(row.status)
+                  }
+                >
+                  {`${markOf(row.status)} `}
+                </Text>
+                <Text bold>{`${index + 1} ${row.name} `}</Text>
+                <Text dimColor>
+                  {`${timeOf(row)}${isActive(row.status) && row.label.trim() !== '' ? ` · ${firstLine(row.label, 60)}` : ''}${state.unread.includes(row.id) ? ' · new' : ''}`}
+                </Text>
+              </Button>
+            </Box>
+          ))}
+        </Box>
+        {state.held !== '' && (
           <Box flexDirection="column" marginTop={1}>
             <Box flexDirection="row" columnGap={1}>
               <Text color={accent} bold>
-                ■ NEW AGENT
+                ■ HELD
               </Text>
-              <Text dimColor>
-                say what it should do and press Enter. It works in the
-                background, in a tab of its own, while you carry on.
-              </Text>
+              <Text>{firstLine(state.held, 70)}</Text>
+              <Text dimColor>starts with your next message</Text>
             </Box>
-            <Box paddingLeft={2}>
-              {withButtons(
-                'task',
-                press(() => attachToTask($)),
-                press(() => speakTask($, options)),
-                <Input
-                  key="task"
-                  label="Task:"
-                  placeholder="for example: find where the login form is checked"
-                  value={state.draft}
-                  submitLabel="start"
-                  autoFocus
-                  onInput={typed => {
-                    taskText = typed
-                  }}
-                  onSubmit={typed => {
-                    void startAgent($, typed).catch(() => undefined)
-                  }}
-                />,
+            <Box flexDirection="row" columnGap={3} paddingLeft={2}>
+              {action('held:start', 'Try now', press(() => startHeld($)))}
+              {action(
+                'held:drop',
+                'Drop it',
+                press(() => update($, agents, now => ({ ...now, held: '' }))),
               )}
             </Box>
-            {isListening && (
-              <Box paddingLeft={2}>
-                <Text dimColor>
-                  listening: speak, it ends when you pause or press ■
-                </Text>
-              </Box>
-            )}
-            {fileChips('file', state.files, path => {
-              void update($, agents, now => ({
-                ...now,
-                files: now.files.filter(one => one.path !== path),
-              })).catch(() => undefined)
-            })}
           </Box>
-          <Box flexDirection="row" columnGap={1} marginTop={1}>
-            <Text dimColor>■ OPTIONS</Text>
-            <Text dimColor>
-              not needed: left as they are, it is a normal agent like the ones
-              Claude starts
-            </Text>
-          </Box>
-          {section(
-            'KIND',
-            'what it may do',
-            state.kinds.map(kind =>
-              choice(
-                `kind:${kind}`,
-                KIND_LABELS[kind] ?? kind,
-                state.kind === kind,
-                press(() => update($, agents, now => ({ ...now, kind }))),
-              ),
-            ),
-          )}
-          {section(
-            'MODEL',
-            'what it runs on',
-            MODELS.map(([model, label]) =>
-              choice(
-                `model:${model}`,
-                label,
-                state.model === model,
-                press(() => update($, agents, now => ({ ...now, model }))),
-              ),
-            ),
-          )}
-          {section(
-            'EFFORT',
-            'how hard it thinks',
-            [['', SAME] as const, ...EFFORTS.map(one => [one, one] as const)].map(
-              ([effort, label]) =>
-                choice(
-                  `effort:${effort}`,
-                  label,
-                  state.effort === effort,
-                  press(() => update($, agents, now => ({ ...now, effort }))),
-                ),
-            ),
-          )}
-          {state.held !== '' && (
-            <Box flexDirection="column" marginTop={1}>
-              <Box flexDirection="row" columnGap={1}>
-                <Text color={accent} bold>
-                  ■ HELD
-                </Text>
-                <Text>{firstLine(state.held, 90)}</Text>
-              </Box>
-              <Box paddingLeft={2}>
-                <Text dimColor>
-                  After a Stop, Claude Code starts nothing new until you send a
-                  message. This agent starts with your next one.
-                </Text>
-              </Box>
-              <Box flexDirection="row" columnGap={3} paddingLeft={2}>
-                {action('held:start', 'Try now', press(() => startHeld($)))}
-                {action(
-                  'held:drop',
-                  'Drop it',
-                  press(() => update($, agents, now => ({ ...now, held: '' }))),
-                )}
-              </Box>
-            </Box>
-          )}
-          <Box flexDirection="column" marginTop={1}>
-            <Box flexDirection="row" columnGap={1}>
-              <Text dimColor>■ ALL AGENTS</Text>
-              <Text dimColor>
-                {state.list.length === 0
-                  ? 'none yet'
-                  : `${running} at work, ${state.list.length} in all`}
-              </Text>
-            </Box>
-            {state.list.map((row, index) => (
-              <Box flexDirection="row" paddingLeft={2} columnGap={1}>
-                <Text color={colorOf(row.status)}>{markOf(row.status)}</Text>
-                <Text bold>{`${index + 1} ${row.name}`}</Text>
-                <Text dimColor>{timeOf(row)}</Text>
-                <Text dimColor>{isActive(row.status) ? firstLine(row.label, 60) : ''}</Text>
-              </Box>
-            ))}
-            {running > 0 &&
-              terminal !== undefined &&
-              workStrip(
-                terminal.Client,
-                'all',
-                `${running} agent${running === 1 ? '' : 's'} working`,
-                Math.max(
-                  ...state.list
-                    .filter(one => isActive(one.status))
-                    .map(secondsOf),
-                ),
-                '',
-              )}
-            {state.list.some(one => !isActive(one.status)) && (
-              <Box paddingLeft={2} marginTop={1}>
-                {action('clear', 'Close finished tabs', press(() => clearEnded($)))}
-              </Box>
-            )}
-          </Box>
-        </Box>
-      )
-    }
+        )}
+      </Box>
+    )
 
-    // One agent's tab: where it stands, what it did, what it answered.
-    const watching = (row: AgentRow) => {
-      const answer = state.answer.trim().split(/\r?\n/)
+    // The first tab, the part that stays at the bottom: how the agents at
+    // work stand, the files the task carries, the task field with the + and
+    // the mic to its left, and under it the next agent's settings in a row.
+    const startingFoot = () => (
+      <Box flexDirection="column">
+        {running > 0 &&
+          terminal !== undefined &&
+          workStrip(
+            terminal.Client,
+            'all',
+            `${running} agent${running === 1 ? '' : 's'} working`,
+            Math.max(
+              ...state.list.filter(one => isActive(one.status)).map(secondsOf),
+            ),
+            '',
+          )}
+        {isListening && <Text dimColor>listening…</Text>}
+        {fileChips('file', state.files, path => {
+          void update($, agents, now => ({
+            ...now,
+            files: now.files.filter(one => one.path !== path),
+          })).catch(() => undefined)
+        })}
+        {withButtons(
+          'task',
+          press(() => attachToTask($)),
+          press(() => speakTask($, options)),
+          <Input
+            key="task"
+            label="Task:"
+            placeholder="what the agent should do, then Enter"
+            value={state.draft}
+            submitLabel="start"
+            autoFocus
+            onInput={typed => {
+              taskText = typed
+            }}
+            onSubmit={typed => {
+              void startAgent($, typed).catch(() => undefined)
+            }}
+          />,
+        )}
+        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+          {setting(
+            'set:kind',
+            'kind',
+            KIND_SHORT[state.kind] ?? state.kind,
+            press(() =>
+              update($, agents, now => ({
+                ...now,
+                kind: nextOf(now.kinds, now.kind),
+              })),
+            ),
+          )}
+          {setting(
+            'set:model',
+            'model',
+            MODELS.find(([model]) => model === state.model)?.[1] ?? SAME,
+            press(() =>
+              update($, agents, now => ({
+                ...now,
+                model: nextOf(
+                  MODELS.map(([model]) => model),
+                  now.model,
+                ),
+              })),
+            ),
+          )}
+          {setting(
+            'set:effort',
+            'effort',
+            state.effort === '' ? SAME : state.effort,
+            press(() =>
+              update($, agents, now => ({
+                ...now,
+                effort: nextOf(['', ...EFFORTS], now.effort),
+              })),
+            ),
+          )}
+        </Box>
+      </Box>
+    )
+
+    // An agent's tab, the part that stays at the top: who it is.
+    const watchingHead = (row: AgentRow) => {
       const facts = [
         row.type,
         row.model,
         (state.efforts[row.id] ?? row.effort) === ''
           ? ''
           : `${state.efforts[row.id] ?? row.effort} effort`,
-        // At work, the moving line under this one carries the time.
-        isActive(row.status) && terminal !== undefined
-          ? row.status
-          : timeOf(row),
-        row.tokens > 0 ? tokensText(row.tokens, row.window) : '',
       ].filter(part => part !== '')
 
       return (
-        <Box flexDirection="column">
-          <Box flexDirection="row" columnGap={1} marginTop={1}>
+        <Box flexDirection="column" marginTop={1}>
+          <Box flexDirection="row" columnGap={1}>
             <Text color={colorOf(row.status)}>{markOf(row.status)}</Text>
             <Text bold>{row.name}</Text>
             <Text dimColor>{facts.join(' · ')}</Text>
@@ -1407,114 +1520,163 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
               <Text>{firstLine(state.tasks[row.id] ?? '', 110)}</Text>
             </Box>
           )}
-          {isActive(row.status) &&
-            (terminal !== undefined
-              ? workStrip(
-                  terminal.Client,
-                  row.id,
-                  firstLine(row.label, 90) ||
-                    (row.status === 'waiting' ? 'Waiting' : 'Working'),
-                  secondsOf(row),
-                  row.tokens > 0 ? tokensText(row.tokens, 0) : '',
-                )
-              : row.label.trim() !== '' && (
-                  <Box paddingLeft={2} flexDirection="row" columnGap={1}>
-                    <Text color={accent}>now</Text>
-                    <Text>{firstLine(row.label, 110)}</Text>
-                  </Box>
-                ))}
-          <Box flexDirection="column" marginTop={1}>
-            <Text color={accent} bold>
-              ■ ACTIVITY
-            </Text>
-            {state.feed.length === 0 && (
-              <Box paddingLeft={2}>
-                <Text dimColor>nothing yet</Text>
-              </Box>
-            )}
-            {state.feed.map(line => (
-              <Box paddingLeft={2}>
-                <Text
-                  color={line.startsWith('▸') ? C.blue : undefined}
-                  dimColor={!line.startsWith('▸')}
-                >
-                  {line}
-                </Text>
-              </Box>
-            ))}
-          </Box>
-          {state.answer.trim() !== '' && (
-            <Box flexDirection="column" marginTop={1}>
-              <Text color={accent} bold>
-                ■ ANSWER
-              </Text>
-              {answer.slice(0, ANSWER_LINES).map(line => (
-                <Box paddingLeft={2}>
-                  <Text>{line}</Text>
-                </Box>
-              ))}
-              {answer.length > ANSWER_LINES && (
-                <Box paddingLeft={2}>
-                  <Text dimColor>{`… ${answer.length - ANSWER_LINES} more lines: put it in the prompt to read it all`}</Text>
-                </Box>
-              )}
-            </Box>
-          )}
-          <Box marginTop={1}>
-            {withButtons(
-              'tell',
-              press(() => attachToTell($, row.id)),
-              press(() => speakTell($, options, row.id)),
-              <Input
-                key="tell"
-                label="Tell it:"
-                placeholder="a message for this agent, then Enter"
-                value={told.to === row.id ? told.draft : ''}
-                submitLabel="send"
-                onInput={typed => {
-                  tellText = typed
-                  tellFor = row.id
-                }}
-                onSubmit={typed => {
-                  void tellAgent($, row.id, typed).catch(() => undefined)
-                }}
-              />,
-            )}
-          </Box>
-          {fileChips('tellfile', told.to === row.id ? told.files : [], path => {
-            void update($, tell, now => ({
-              ...now,
-              files: now.files.filter(one => one.path !== path),
-            })).catch(() => undefined)
-          })}
-          <Box flexDirection="row" columnGap={3} marginTop={1}>
-            {(isActive(row.status) || row.status === 'idle') &&
-              action('stop', 'Stop it', press(() => stopAgent($, row.id)))}
-            {state.answer.trim() !== '' &&
-              action(
-                'use',
-                'Put its answer in the prompt',
-                press(async () => {
-                  await $.prompt.fill({ text: state.answer.trim(), mode: 'insert' })
-                  await $.ui.close({ id: PANE })
-                }),
-              )}
-            {!isActive(row.status) &&
-              action(
-                'close',
-                'Close this tab',
-                press(() => closeTabs($, [row.id])),
-              )}
-            {state.list.some(one => !isActive(one.status)) &&
-              action('clear', 'Close finished tabs', press(() => clearEnded($)))}
-          </Box>
         </Box>
       )
     }
 
-    const shown = state.list.find(one => one.id === state.tab)
-    // Holds the keys when the pane opens: arrows, numbers, n and Enter.
-    // On the first tab the task field has the keys instead.
+    // The part that scrolls: its conversation, the newest at the bottom, in
+    // three weights. What it was told is on a tint, as the main chat shows
+    // what you wrote; what it said is drawn as an answer in the main chat is,
+    // headings, lists, code and links as such; each tool it used is one dim
+    // row under that.
+    const proseWidth = Math.max(20, e.props.bodyColumns - 2 - 2)
+    const watchingBody = () => (
+      <Box flexDirection="column">
+        {state.feed.length === 0 && (
+          <Box marginTop={1}>
+            <Text dimColor>nothing yet</Text>
+          </Box>
+        )}
+        {feedPieces(state.feed).map((piece, at) =>
+          piece.kind !== 't' ? (
+            piece.kind === 'u' ? (
+              <Box marginTop={1}>
+                <Text backgroundColor={tint}>{` > ${piece.text} `}</Text>
+              </Box>
+            ) : (
+              <Box flexDirection="row" marginTop={1}>
+                <Text color={accent}>{'● '}</Text>
+                <Box width={proseWidth} flexShrink={1} flexDirection="column">
+                  <Markdown text={piece.text} />
+                </Box>
+              </Box>
+            )
+          ) : (
+            // The steps between two things it said, folded into one row that
+            // names the latest; a press opens every such row, or folds them.
+            <Box flexDirection="column" paddingLeft={2} marginTop={1}>
+              <Button
+                key={`steps:${at}`}
+                plain
+                onPress={press(() =>
+                  update($, agents, now => ({
+                    ...now,
+                    isActivityOpen: !now.isActivityOpen,
+                  })),
+                )}
+              >
+                <Text color={C.blue}>
+                  {state.isActivityOpen ? '▾ ' : '▸ '}
+                </Text>
+                <Text dimColor>
+                  {state.isActivityOpen
+                    ? `${piece.steps.length} step${piece.steps.length === 1 ? '' : 's'}`
+                    : piece.steps.length === 1
+                      ? (piece.steps[0] ?? '')
+                      : `${piece.steps.length} steps · ${piece.steps.at(-1) ?? ''}`}
+                </Text>
+              </Button>
+              {state.isActivityOpen &&
+                piece.steps.map(step => (
+                  <Box paddingLeft={2}>
+                    <Text dimColor>{step}</Text>
+                  </Box>
+                ))}
+            </Box>
+          ),
+        )}
+      </Box>
+    )
+
+    // The part that stays at the bottom: how it stands (the line that moves
+    // while it works, as the main chat has one above its prompt), the field
+    // to write to it, and what can be done with it.
+    const watchingFoot = (row: AgentRow) => (
+      <Box flexDirection="column">
+        {isActive(row.status) ? (
+          terminal !== undefined ? (
+            workStrip(
+              terminal.Client,
+              row.id,
+              firstLine(row.label, 90) ||
+                (row.status === 'waiting'
+                  ? 'Waiting'
+                  : row.status === 'pending'
+                    ? 'Starting'
+                    : 'Thinking'),
+              secondsOf(row),
+              row.tokens > 0 ? tokensText(row.tokens, 0) : '',
+            )
+          ) : (
+            <Text color={accent}>
+              {`${firstLine(row.label, 100) || 'Working'}…`}
+            </Text>
+          )
+        ) : (
+          <Box flexDirection="row" columnGap={1}>
+            <Text color={colorOf(row.status)}>{markOf(row.status)}</Text>
+            <Text dimColor>
+              {[
+                row.status === 'killed' ? 'stopped' : row.status,
+                row.tokens > 0 ? tokensText(row.tokens, row.window) : '',
+              ]
+                .filter(part => part !== '')
+                .join(' · ')}
+            </Text>
+          </Box>
+        )}
+        {isListening && <Text dimColor>listening…</Text>}
+        {fileChips('tellfile', told.to === row.id ? told.files : [], path => {
+          void update($, tell, now => ({
+            ...now,
+            files: now.files.filter(one => one.path !== path),
+          })).catch(() => undefined)
+        })}
+        {withButtons(
+          'tell',
+          press(() => attachToTell($, row.id)),
+          press(() => speakTell($, options, row.id)),
+          <Input
+            key="tell"
+            label=">"
+            placeholder="write to this agent, then Enter"
+            value={told.to === row.id ? told.draft : ''}
+            submitLabel="send"
+            onInput={typed => {
+              tellText = typed
+              tellFor = row.id
+            }}
+            onSubmit={typed => {
+              void tellAgent($, row.id, typed).catch(() => undefined)
+            }}
+          />,
+        )}
+        <Box flexDirection="row" columnGap={2} flexWrap="wrap">
+          {(isActive(row.status) || row.status === 'idle') &&
+            action('stop', 'Stop it', press(() => stopAgent($, row.id)))}
+          {state.answer.trim() !== '' &&
+            action(
+              'use',
+              'Put its answer in the prompt',
+              press(async () => {
+                await $.prompt.fill({ text: state.answer.trim(), mode: 'insert' })
+                await $.ui.close({ id: PANE })
+              }),
+            )}
+          {!isActive(row.status) &&
+            action(
+              'close',
+              'Close this tab',
+              press(() => closeTabs($, [row.id])),
+            )}
+          {hasEnded &&
+            action('clear', 'Close finished tabs', press(() => clearEnded($)))}
+        </Box>
+      </Box>
+    )
+
+    // Hears the tab keys: arrows, numbers and n. It has them when an agent's
+    // tab opens; from a field, Up hands them to it.
     const keyStrip = (Client: NonNullable<typeof terminal>['Client']) =>
       shown === undefined ? (
         <Client
@@ -1535,13 +1697,10 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
 
     return (
       <Box flexDirection="column" paddingX={1}>
-        <Box flexDirection="row" columnGap={1}>
+        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
           <Text color={C.ink} backgroundColor={accent} bold>
             {` ▚ ${NAME} `}
           </Text>
-          <Text dimColor>agents: start several, watch each in its tab</Text>
-        </Box>
-        <Box flexDirection="row" columnGap={1} marginTop={1} flexWrap="wrap">
           {tab(NEW, '+ New')}
           {state.list.map((row, index) =>
             tab(
@@ -1552,14 +1711,14 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             ),
           )}
         </Box>
-        {terminal === undefined ? (
-          <Text dimColor>click a tab, or Tab to it and press Enter</Text>
-        ) : (
-          keyStrip(terminal.Client)
-        )}
-        {shown === undefined ? starting() : watching(shown)}
-        <Box marginTop={1}>
-          <Text color={accent}>{state.note}</Text>
+        {terminal !== undefined && keyStrip(terminal.Client)}
+        {shown !== undefined && watchingHead(shown)}
+        <Box overflowY="scroll" flexDirection="column">
+          {shown === undefined ? startingBody() : watchingBody()}
+        </Box>
+        <Box flexDirection="column" marginTop={1}>
+          {shown === undefined ? startingFoot() : watchingFoot(shown)}
+          <Text color={accent}>{state.note === '' ? ' ' : state.note}</Text>
         </Box>
       </Box>
     )

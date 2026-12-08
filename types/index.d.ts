@@ -132,6 +132,8 @@ export type UpgradePackAgents = {
   // The task field: what was spoken into it, and the files it carries.
   draft: string
   files: { path: string; name: string; size: number }[]
+  // Whether the steps an agent took are shown one by one, or folded.
+  isActivityOpen: boolean
   now: number
   note: string
 }

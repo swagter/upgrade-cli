@@ -10,7 +10,12 @@ import {
 } from '../hooks/features/agents'
 import { tabAction } from '../hooks/client/tabkeys'
 import { clockText, frameAt, FRAMES, secondsAt } from '../hooks/client/working'
-import { lightOf, withFiles } from '../hooks/features/agents'
+import {
+  feedPieces,
+  lightOf,
+  nextOf,
+  withFiles,
+} from '../hooks/features/agents'
 import { LINK_RULE } from '../hooks/features/rules'
 import { keyName, parseChord } from '../hooks/lib/format'
 import { typedCommand } from '../hooks/features/instant'
@@ -791,11 +796,13 @@ test("an agent's activity lists what it said and each tool it used", () => {
     },
   ])
 
+  // As a chat: what it was told, what it said in full, the tools it used,
+  // a blank row between messages. The first letter says whose row it is.
   expect(feed).toEqual([
-    '→ Find the slow query',
-    'Looking at the logs.',
-    '▸ Grep SELECT',
-    '▸ $ make lint  ✗',
+    'uFind the slow query',
+    'aLooking at the logs.\nThen the schema.',
+    't▸ Grep SELECT',
+    't▸ $ make lint  ✗',
   ])
   expect(
     feedOf(
@@ -805,7 +812,7 @@ test("an agent's activity lists what it said and each tool it used", () => {
         toolUses: [],
       })),
     ).at(-1),
-  ).toBe('step 39')
+  ).toBe('astep 39')
 })
 
 test("the mic uses Claude Code's own voice unless there is none", () => {
@@ -890,6 +897,34 @@ const agentRow = (id: string, status: string) => ({
   tokens: 0,
   window: 0,
   cwd: '/work',
+})
+
+test('the steps between two things an agent said fold into one piece', () => {
+  expect(
+    feedPieces([
+      'uFind the slow query',
+      'aLooking.',
+      't▸ Grep SELECT',
+      't▸ $ make lint  ✗',
+      'aFound it.',
+      't▸ Read notes.md',
+    ]),
+  ).toEqual([
+    { kind: 'u', text: 'Find the slow query' },
+    { kind: 'a', text: 'Looking.' },
+    { kind: 't', steps: ['Grep SELECT', '$ make lint  ✗'] },
+    { kind: 'a', text: 'Found it.' },
+    { kind: 't', steps: ['Read notes.md'] },
+  ])
+  expect(feedPieces([])).toEqual([])
+})
+
+test('a press on a setting moves it to the next choice, round to the first', () => {
+  expect(nextOf(['', 'low', 'high'], '')).toBe('low')
+  expect(nextOf(['', 'low', 'high'], 'high')).toBe('')
+  // A value that is not one of the choices starts over.
+  expect(nextOf(['a', 'b'], 'x')).toBe('b')
+  expect(nextOf(['only'], 'only')).toBe('only')
 })
 
 test('the agents button is yellow for news, green for work, else plain', () => {

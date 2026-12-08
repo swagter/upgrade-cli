@@ -502,14 +502,19 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   const pane = await $.ui.mount(AGENTS)
 
   expect(await pane.find({ key: 'tab:new' })).toBeDefined()
-  expect(await pane.find({ key: 'kind:Explore' })).toBeDefined()
+  // The next agent's settings are one row; a press moves one on.
+  expect(await pane.find({ key: 'set:kind' })).toBeDefined()
+  expect(await pane.find({ key: 'set:model' })).toBeDefined()
   expect(await pane.find({ key: 'tab:a1' })).toBeUndefined()
   // Beside the task field: the mic, and the files a task can carry.
   expect(await pane.find({ key: 'task:mic' })).toBeDefined()
   expect(await pane.find({ key: 'task:attach' })).toBeDefined()
 
-  await pane.press({ key: 'kind:Explore' })
-  await pane.press({ key: 'effort:high' })
+  // General to Explore; this session's effort to low, medium, high.
+  await pane.press({ key: 'set:kind' })
+  await pane.press({ key: 'set:effort' })
+  await pane.press({ key: 'set:effort' })
+  await pane.press({ key: 'set:effort' })
   await pane.input({ key: 'task', text: 'Find the slow query' })
 
   expect(started).toEqual([
@@ -523,6 +528,12 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
     detail: '12k tokens',
   })
   expect(await pane.find({ type: 'Text', text: /Grep SELECT/ })).toBeDefined()
+  // Its steps fold: a press opens them, each on a row of its own.
+  expect(await pane.find({ type: 'Text', text: /^1 step$/ })).toBeUndefined()
+  await pane.press({ key: 'steps:1' })
+  expect(await pane.find({ type: 'Text', text: /^1 step$/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /^Grep SELECT$/ })).toBeDefined()
+  await pane.press({ key: 'steps:1' })
   // What it was asked, and the effort chosen for it.
   expect(await pane.find({ type: 'Text', text: /^Find the slow query$/ })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: /high effort/ })).toBeDefined()
@@ -538,7 +549,13 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   status = 'completed'
   await pane.press({ key: 'tab:new' })
   expect(await pane.find({ key: 'task' })).toBeDefined()
-  await pane.press({ key: 'tab:a1' })
+  // Its row on the first tab opens its tab.
+  await pane.press({ key: 'row:a1' })
+  expect(await pane.find({ key: 'tell' })).toBeDefined()
+  // What it said is drawn as an answer is, not as plain rows.
+  expect((await pane.find({ type: 'Markdown' }))?.props['text']).toBe(
+    'Looking at the logs.',
+  )
   expect(await pane.find({ key: 'stop' })).toBeUndefined()
 
   // The keys: n is the first tab, an arrow the tab beside it, a number its agent.
@@ -610,9 +627,7 @@ test('an agent refused after a Stop is held, and started when that is over', asy
 
   const pane = await $.ui.mount(AGENTS)
 
-  for (const key of ['effort:', 'effort:low', 'effort:high', 'effort:max']) {
-    expect(await pane.find({ key })).toBeDefined()
-  }
+  expect(await pane.find({ key: 'set:effort' })).toBeDefined()
 
   await pane.input({ key: 'task', text: 'Tidy the notes' })
   expect(await pane.find({ key: 'held:start' })).toBeDefined()

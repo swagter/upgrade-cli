@@ -26,7 +26,7 @@ export const tabAction = (key: string): TabAction | undefined =>
         ? { jump: Number(key) }
         : key === 'n' || key === 'N'
           ? { act: 'new' }
-          : key === 'return'
+          : key === 'return' || key === 'down'
             ? { act: 'type' }
             : undefined
 
@@ -49,26 +49,26 @@ const TabKeys: ClientModule<TabKeysProps> = (props, surface) => {
     </Box>
   )
 
-  // On the first tab the task field has the keys, so its keys are named.
+  // On the first tab the task field has the keys when the pane opens: Up
+  // hands them here.
   if (props.isNew) {
     return (
       <Box flexDirection="row" columnGap={2}>
-        {hint('type', 'the task')}
-        {hint('Enter', 'start the agent')}
-        {hint('Tab', 'options and tabs')}
-        {hint('Esc', 'close')}
+        {hint('↑', 'tabs')}
+        {hint('← →', 'switch')}
+        {hint('1-9', 'jump')}
+        {hint('↓', 'task')}
       </Box>
     )
   }
 
   return (
     <Box flexDirection="row" columnGap={2}>
-      {hint('← →', 'switch tabs')}
-      {hint('1-9', 'jump to an agent')}
-      {hint('n', 'new agent')}
-      {hint('Enter', 'write to it')}
-      {hint('Tab', 'buttons')}
-      {hint('Esc', 'close')}
+      {hint('← →', 'switch')}
+      {hint('1-9', 'jump')}
+      {hint('n', 'new')}
+      {hint('↓', 'write')}
+      {hint('↑', 'tabs')}
     </Box>
   )
 }
