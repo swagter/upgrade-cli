@@ -24,7 +24,9 @@ import {
   hintsFor,
   MODES,
   ownTypeName,
+  pushRows,
   savedTab,
+  textRows,
   typeText,
   pastAdd,
   pastStep,
@@ -1179,4 +1181,17 @@ test('a conversation is kept from its end, and a kept tab is read with care', ()
     cwd: '/work',
     savedAt: 12,
   })
+})
+
+test('a short conversation is pushed down to stand above the field', () => {
+  expect(textRows('one line', 40)).toBe(1)
+  expect(textRows('a\n\nb', 40)).toBe(3)
+  expect(textRows('x'.repeat(81), 40)).toBe(3)
+
+  // Forty rows, fourteen of them the pane's own, ten of talk: the rest is
+  // blank above it, less a little held back.
+  expect(pushRows(40, 14, 10)).toBe(13)
+  // A conversation longer than the room is pushed by nothing.
+  expect(pushRows(40, 14, 30)).toBe(0)
+  expect(pushRows(10, 14, 0)).toBe(0)
 })

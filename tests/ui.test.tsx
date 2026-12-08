@@ -551,6 +551,13 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   expect(await pane.find({ type: 'Text', text: /^1 step$/ })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: /^Grep SELECT$/ })).toBeDefined()
   await pane.press({ key: 'steps:1' })
+  // The same fold from beside the other actions, outside what scrolls.
+  expect(await pane.find({ type: 'Text', text: /^ Show steps $/ })).toBeDefined()
+  await pane.press({ key: 'steps' })
+  expect(await pane.find({ type: 'Text', text: /^1 step$/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /^ Hide steps $/ })).toBeDefined()
+  await pane.press({ key: 'steps' })
+  expect(await pane.find({ type: 'Text', text: /^1 step$/ })).toBeUndefined()
   // What it was asked, and the effort chosen for it.
   expect(await pane.find({ type: 'Text', text: /^Find the slow query$/ })).toBeDefined()
   expect(await pane.find({ type: 'Text', text: /high effort/ })).toBeDefined()

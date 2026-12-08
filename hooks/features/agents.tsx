@@ -543,6 +543,29 @@ export const savedTab = (value: unknown): SavedTab | undefined => {
   }
 }
 
+// About how many rows a text takes when drawn so wide: each line at least
+// one, a long one as many as it wraps onto.
+export const textRows = (text: string, width: number): number =>
+  text
+    .split('\n')
+    .reduce(
+      (sum, line) =>
+        sum + Math.max(1, Math.ceil([...line].length / Math.max(1, width))),
+      0,
+    )
+
+// The blank rows that push a short conversation down, so the last thing
+// said stands just above the field as in the main chat: what the scrolling
+// part has room for, less what the conversation takes. What it takes is
+// reckoned a little high, since a row too many above only shortens the push,
+// while one too few would push the newest out of sight.
+export const pushRows = (
+  bodyRows: number,
+  fixedRows: number,
+  contentRows: number,
+): number =>
+  Math.max(0, bodyRows - fixedRows - Math.ceil(contentRows * 1.15) - 1)
+
 // Calls that are an agent handing its answer back, not a step it took.
 const PLUMBING: readonly string[] = ['SubagentHandback']
 
@@ -2728,6 +2751,17 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
         <Box flexDirection="row" columnGap={2} flexWrap="wrap" marginTop={1}>
           {(isActive(row.status) || row.status === 'idle') &&
             action('stop', 'Stop it', press(() => stopAgent($, row.id)))}
+          {hasSteps &&
+            action(
+              'steps',
+              state.isActivityOpen ? 'Hide steps' : 'Show steps',
+              press(() =>
+                update($, agents, now => ({
+                  ...now,
+                  isActivityOpen: !now.isActivityOpen,
+                })),
+              ),
+            )}
           {state.answer.trim() !== '' &&
             action(
               'use',
@@ -2749,6 +2783,49 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
         </Box>
       </Box>
     )
+
+    // The rows a conversation takes, near enough, and the rows of all that
+    // stays put around it: the tab row, the key strip, who the agent is, and
+    // the foot (a gap, how it stands, the field between its strokes, the
+    // suggestions, a gap, the actions, the blank last row).
+    const pieces = feedPieces(state.feed)
+    const hasSteps = pieces.some(piece => piece.kind === 't')
+    const contentRows =
+      (pieces.length === 0 ? 2 : 0) +
+      pieces.reduce(
+        (sum, piece) =>
+          sum +
+          1 +
+          (piece.kind === 't'
+            ? 1 + (state.isActivityOpen ? piece.steps.length : 0)
+            : piece.kind === 'u'
+              ? textRows(` > ${piece.text} `, e.props.bodyColumns - 2)
+              : textRows(fitTables(piece.text, proseWidth), proseWidth)),
+        0,
+      ) +
+      (done.command === ''
+        ? 0
+        : 2 +
+          (done.isBusy
+            ? 1
+            : textRows(fitTables(done.text, proseWidth), proseWidth)))
+    const tellFiles: readonly Carried[] =
+      shown !== undefined && told.to === shown.id ? told.files : []
+    const fixedRows =
+      textRows(
+        ` ▚ ${NAME}  + New ${state.list.map((row, index) => `  ${index + 1} ${firstLine(row.name, 18)} ✓ `).join('')}`,
+        e.props.bodyColumns - 2,
+      ) +
+      1 +
+      (shown !== undefined && (state.tasks[shown.id] ?? '') !== '' ? 3 : 2) +
+      (tellFiles.length === 0
+        ? 0
+        : tellFiles.some(file => file.thumb !== undefined)
+          ? 3
+          : 1) +
+      done.hints.length +
+      9
+    const push = pushRows(e.props.scroll.bodyRows, fixedRows, contentRows)
 
     // Hears the tab keys: arrows, numbers and n. It has them when an agent's
     // tab opens; from a field, Up hands them to it.
@@ -2789,9 +2866,11 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
         {terminal !== undefined && keyStrip(terminal.Client)}
         {shown !== undefined && watchingHead(shown)}
         <Box overflowY="scroll" flexDirection="column">
-          {/* Takes the room a short conversation leaves, so what was said
-              last stands just above the field, as in the main chat. */}
-          <Box flexGrow={1} />
+          {/* Blank rows above a short conversation, so what was said last
+              stands just above the field, as in the main chat. */}
+          {shown !== undefined && push > 0 && (
+            <Box height={push} flexShrink={0} />
+          )}
           {shown === undefined ? startingBody() : watchingBody()}
           {ranBlock()}
         </Box>
