@@ -34,6 +34,8 @@ Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgci
 | **Usage meter** | Tokens spent and your 5-hour and week limits, under the input. |
 | **Look** | Accent and code colors with `/look`, terminal fonts with `/font`. |
 | **Skill manager** | Every skill and where it lives, with import and merge. |
+| **Agents** | Start several agents from one pane and follow each in its own tab: what it is doing, what it answered, a field to tell it something, a button to stop it. |
+| **Agentation skill** | Claude knows what [Agentation](https://www.agentation.com/) is: how to read its feedback, its watch mode, and how to set it up when you ask. Nothing is installed into your project; it is only proposed for React web apps. |
 | **Extras** | The pixel mascot, a chime after long tasks, a friendlier question dialog. |
 
 ## Commands
@@ -48,6 +50,7 @@ Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgci
 | `/look` | Opens the colors pane. `/look ui orange`, `blue` or `purple` sets the interface's accent and `/look ui lines` dims the prompt lines until you type; `/look code warm`, `ocean`, `violet` or `default` sets the colors of code in replies; `/look reset` undoes it all. |
 | `/font` | Picks a terminal font. `/font <name>` sets one by name, `/font reset` puts the old one back. |
 | `/skill-manager` | Opens the skills pane. `/skill-manager tree` prints it as text. |
+| `/agents` | Opens the agents pane (`/agent-tabs` is the same). The first tab starts an agent on a task (pick its kind and model, type the task, Enter); every agent then has a tab of its own. `alt+left` and `alt+right` switch tabs, `alt+n` goes back to the first. |
 | `/chime` | Plays the chime that marks a finished long task. |
 
 ## Shortcuts

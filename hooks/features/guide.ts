@@ -121,6 +121,16 @@ export const guideSections = (keys: GuideKeys): Section[] => [
     ],
   },
   {
+    title: 'Agents',
+    rows: [
+      ['/agents', 'start agents on tasks and watch each in its own tab'],
+      ['/agent-tabs', 'the same pane, under a second name'],
+      ['alt+left | alt+right', 'in that pane: the tab before, the tab after'],
+      ['in a tab', 'what the agent is doing, its answer, tell it, stop it'],
+      ['agentation skill', 'Claude knows the Agentation feedback tool when you name it'],
+    ],
+  },
+  {
     title: 'Extras',
     rows: [
       ['mascot', 'beside the working line; on or off in the menu'],

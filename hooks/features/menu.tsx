@@ -10,6 +10,7 @@ import { C, isChord, parseChord } from '../lib/format'
 import { getAccent, getTint } from '../lib/look'
 import { getPrefs, setPrefs } from '../lib/prefs'
 import type { Prefs } from '../lib/prefs'
+import { openAgents } from './agents'
 import { playChime } from './chime'
 import { openFont } from './font'
 import {
@@ -303,6 +304,9 @@ export const registerMenu = (on: On, options: PluginOptions): void => {
               'Skill manager',
               leaveFor(() => openSkills($, options)),
             ),
+          ])}
+          {row('Agents', 'run several at once, each in its own tab', [
+            action('open:agents', 'Agents', leaveFor(() => openAgents($))),
           ])}
           {row('Chime', 'a soft sound when a task is done', [
             choice(

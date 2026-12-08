@@ -1,3 +1,12 @@
+import {
+  describeUse,
+  elapsed,
+  feedOf,
+  isActive,
+  markOf,
+  stepTab,
+  tokensText,
+} from '../hooks/features/agents'
 import { placesFrom } from '../hooks/lib/os'
 import { quickStart, welcome } from '../hooks/features/guide'
 import { setupLink, setupSteps, setupText } from '../hooks/features/setup'
@@ -707,4 +716,73 @@ test('folders follow the machine: its variables first, the usual place last', ()
   expect(placesFrom('linux', { HOME: '/home/ana' }).fonts).toBe(
     '/home/ana/.local/share/fonts',
   )
+})
+
+test('an agent at work is told from one that rests or has ended', () => {
+  expect(['pending', 'running', 'waiting'].every(isActive)).toBe(true)
+  expect(['idle', 'completed', 'failed', 'killed'].some(isActive)).toBe(false)
+  expect(markOf('running')).toBe('●')
+  expect(markOf('completed')).toBe('✓')
+  expect(markOf('failed')).toBe('✗')
+})
+
+test('how long an agent has run reads in seconds, minutes, then hours', () => {
+  expect(elapsed(-5)).toBe('0s')
+  expect(elapsed(42_000)).toBe('42s')
+  expect(elapsed(125_000)).toBe('2m 5s')
+  expect(elapsed(3_780_000)).toBe('1h 3m')
+})
+
+test('tokens are a share of the context where the context is known', () => {
+  expect(tokensText(900, 0)).toBe('900 tokens')
+  expect(tokensText(50_000, 200_000)).toBe('50k tokens (25% of its context)')
+})
+
+test('tabs are walked around their ends', () => {
+  const tabs = ['new', 'a', 'b']
+
+  expect(stepTab(tabs, 'new', 1)).toBe('a')
+  expect(stepTab(tabs, 'b', 1)).toBe('new')
+  expect(stepTab(tabs, 'new', -1)).toBe('b')
+  expect(stepTab(tabs, 'gone', 1)).toBe('a')
+})
+
+test('a tool call reads as one line', () => {
+  expect(describeUse('Bash', { command: 'npm test\nnpm run build' })).toBe(
+    '$ npm test',
+  )
+  expect(describeUse('Read', { file_path: 'src/app.ts' })).toBe(
+    'Read src/app.ts',
+  )
+  expect(describeUse('TaskList', {})).toBe('TaskList')
+})
+
+test("an agent's activity lists what it said and each tool it used", () => {
+  const feed = feedOf([
+    { role: 'user', text: 'Find the slow query', toolUses: [] },
+    {
+      role: 'assistant',
+      text: 'Looking at the logs.\nThen the schema.',
+      toolUses: [
+        { tool: 'Grep', input: { pattern: 'SELECT' } },
+        { tool: 'Bash', input: { command: 'make lint' }, isError: true },
+      ],
+    },
+  ])
+
+  expect(feed).toEqual([
+    '→ Find the slow query',
+    'Looking at the logs.',
+    '▸ Grep SELECT',
+    '▸ $ make lint  ✗',
+  ])
+  expect(
+    feedOf(
+      Array.from({ length: 40 }, (_, index) => ({
+        role: 'assistant' as const,
+        text: `step ${index}`,
+        toolUses: [],
+      })),
+    ).at(-1),
+  ).toBe('step 39')
 })

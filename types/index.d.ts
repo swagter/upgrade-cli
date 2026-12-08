@@ -96,6 +96,34 @@ export type UpgradePackPrefs = {
   mascot: boolean
 }
 
+// One agent as the agents pane shows it.
+export type UpgradePackAgent = {
+  id: string
+  name: string
+  type: string
+  status: string
+  label: string
+  model: string
+  startTime: number
+  tokens: number
+  window: number
+  cwd: string
+}
+
+// The agents pane: the tab shown, the agents, what the shown one did and
+// answered, and the choices for the next one started.
+export type UpgradePackAgents = {
+  tab: string
+  list: UpgradePackAgent[]
+  feed: string[]
+  answer: string
+  kinds: string[]
+  kind: string
+  model: string
+  now: number
+  note: string
+}
+
 // The Wispr Flow setup guide: whose steps it shows, and its last word.
 export type UpgradePackSetup = {
   system: 'mac' | 'windows'
@@ -112,6 +140,7 @@ declare module 'claude-code' {
       listening: Shaped<boolean>
       menu: Shaped<UpgradePackMenu>
       setup: Shaped<UpgradePackSetup>
+      agents: Shaped<UpgradePackAgents>
       prefs: Shaped<UpgradePackPrefs>
       usage: Shaped<UpgradePackUsage>
       ask: Shaped<UpgradePackAsk | null>

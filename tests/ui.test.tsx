@@ -426,3 +426,105 @@ test('the Wispr Flow guide draws each step with its button, per system', async (
   expect(await windows.find({ key: 'step:accessibility' })).toBeUndefined()
   await windows.unmount()
 })
+
+const AGENTS = {
+  plugin: '1up',
+  component: 'Pane',
+  requestId: '1up-agents',
+  surface: 'terminal',
+  props: {
+    title: '1UP · Agents',
+    isFocused: true,
+    bodyColumns: 120,
+    placement: 'full',
+    scroll: { offset: 0, bodyRows: 40 },
+    view: {},
+  },
+} as const
+
+test('the agents pane starts an agent and gives it a tab to watch and tell', async ($, on) => {
+  const started: { prompt: string; kind: string }[] = []
+  const told: string[] = []
+  let status: 'running' | 'completed' = 'running'
+
+  mock.clock(on)
+  on('agent.spawn', (_$, e) => {
+    // The kit hands the spawn over as the Agent tool's own call spells it.
+    const sent = e as unknown as Record<string, unknown>
+
+    started.push({
+      prompt: String(sent['prompt']),
+      kind: String(sent['subagentType'] ?? sent['subagent_type']),
+    })
+
+    return { model: 'sample-model', agentId: 'a1' }
+  })
+  on('agent.list', () => ({
+    value:
+      started.length === 0
+        ? []
+        : [
+            {
+              id: 'a1',
+              description: 'Find the slow query',
+              type: 'Explore',
+              status,
+              kind: 'local_agent' as const,
+              taskStatus: status,
+              label: 'Reading the query log',
+              startTime: 0,
+              cwd: '/work',
+              model: 'sample-model',
+              tokenCount: 12_000,
+              tokenSamples: [],
+              hasRow: true,
+              contextWindowSize: 200_000,
+            },
+          ],
+  }))
+  on('session.messages', () => ({
+    value: [
+      {
+        role: 'assistant' as const,
+        text: 'Looking at the logs.',
+        toolUses: [
+          { tool_use_id: 't1', tool: 'Grep', input: { pattern: 'SELECT' } },
+        ],
+      },
+    ],
+  }))
+  on('session.send', (_$, e) => {
+    told.push(e.text)
+
+    return { isDelivered: true as const }
+  })
+
+  const pane = await $.ui.mount(AGENTS)
+
+  expect(await pane.find({ key: 'tab:new' })).toBeDefined()
+  expect(await pane.find({ key: 'kind:Explore' })).toBeDefined()
+  expect(await pane.find({ key: 'tab:a1' })).toBeUndefined()
+
+  await pane.press({ key: 'kind:Explore' })
+  await pane.input({ key: 'task', text: 'Find the slow query' })
+
+  expect(started).toEqual([
+    { prompt: 'Find the slow query', kind: 'Explore' },
+  ])
+  // Its tab is there and shown: what it is doing, and each tool it used.
+  expect(await pane.find({ key: 'tab:a1' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /Reading the query log/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /Grep SELECT/ })).toBeDefined()
+  expect(await pane.find({ key: 'stop' })).toBeDefined()
+
+  await pane.input({ key: 'tell', text: 'Only the orders table' })
+  expect(told).toEqual(['Only the orders table'])
+
+  // Back on the first tab it is one of the rows; ended, it can't be stopped.
+  status = 'completed'
+  await pane.press({ key: 'tab:new' })
+  expect(await pane.find({ key: 'task' })).toBeDefined()
+  await pane.press({ key: 'tab:a1' })
+  expect(await pane.find({ key: 'stop' })).toBeUndefined()
+  await pane.unmount()
+})

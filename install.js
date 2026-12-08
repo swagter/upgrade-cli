@@ -38,6 +38,7 @@ if (run(INSTALL) || run(UPDATE)) {
       '  alt+i               attach a copied picture',
       '  mic or alt+d        talk instead of typing',
       '  paste a Figma link  it becomes a tag, [figma1]',
+      '  /agents             run several agents, a tab for each',
       '  /guide              everything else',
     ].join('\n'),
   )

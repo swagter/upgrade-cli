@@ -1,7 +1,7 @@
 {
   "name": "1up",
-  "version": "0.1.0",
-  "description": "An 8-bit upgrade for Claude Code: attach files with a + button and chips, a mic button, the pixel mascot beside the working line, a usage meter, /font, /skill-manager, /look colors, a soft chime after long tasks and a friendlier question dialog. /guide lists everything.",
+  "version": "0.2.0",
+  "description": "An 8-bit upgrade for Claude Code: attach files with a + button and chips, a mic button, the pixel mascot beside the working line, a usage meter, /font, /skill-manager, /agents tabs, /look colors, a soft chime after long tasks and a friendlier question dialog. /guide lists everything.",
   "author": {
     "name": "Jorg Cimperman",
     "url": "https://x.com/jorgcimperman"

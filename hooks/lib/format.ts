@@ -5,6 +5,7 @@ import type { PluginOptions } from 'claude-code'
 export const C = {
   claude: '#D97757',
   blue: '#6A9BCC',
+  red: '#D0604F',
   ink: '#141413',
   tintDark: '#2B3545',
   tintLight: '#E3E8EF',

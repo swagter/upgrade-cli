@@ -3,6 +3,11 @@ import { guideKeys, welcome } from './features/guide'
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
+import {
+  agentTurnDone,
+  registerAgents,
+  startAgents,
+} from './features/agents'
 import { registerAsk } from './features/ask'
 import { registerAttach, startAttach } from './features/attach'
 import { chimeAfter, registerChime, startChime } from './features/chime'
@@ -87,6 +92,7 @@ export const register: Register = (on, options) => {
     await quietly(startFont($))
     await quietly(startSkills($))
     await quietly(startGuide($))
+    await quietly(startAgents($))
 
     // Said once, ever: Wispr Flow is here and the mic can use it.
     const isHinted = await quietly($.store.get('mic.hinted'))
@@ -113,6 +119,9 @@ export const register: Register = (on, options) => {
       await countTurn($, e.usage).catch(() => undefined)
     }
 
+    // An agent's turn: its answer, kept for its tab in the agents pane.
+    await agentTurnDone($, e.agentId, e.answer).catch(() => undefined)
+
     // Waited for, so the sound is not cut off as the hook ends.
     await chimeAfter($, options, e).catch(() => undefined)
 
@@ -126,6 +135,7 @@ export const register: Register = (on, options) => {
   registerChime(on, options)
   registerMenu(on, options)
   registerSetup(on, options)
+  registerAgents(on)
   registerFont(on)
   registerSkills(on, options)
   registerAsk(on, options)
