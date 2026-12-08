@@ -1,12 +1,14 @@
 import {
   describeUse,
   elapsed,
+  isStopHold,
   feedOf,
   isActive,
   markOf,
   stepTab,
   tokensText,
 } from '../hooks/features/agents'
+import { typedCommand } from '../hooks/features/instant'
 import { placesFrom } from '../hooks/lib/os'
 import { quickStart, welcome } from '../hooks/features/guide'
 import { setupLink, setupSteps, setupText } from '../hooks/features/setup'
@@ -728,6 +730,13 @@ test('an agent at work is told from one that rests or has ended', () => {
   expect(markOf('failed')).toBe('✗')
 })
 
+test('a refusal after a Stop is told from any other', () => {
+  expect(
+    isStopHold('the session was stopped and nobody has sent input since'),
+  ).toBe(true)
+  expect(isStopHold('20 agents are running already')).toBe(false)
+})
+
 test('how long an agent has run reads in seconds, minutes, then hours', () => {
   expect(elapsed(-5)).toBe('0s')
   expect(elapsed(42_000)).toBe('42s')
@@ -806,4 +815,17 @@ test('voice mode is read from the settings, the older spelling too', () => {
   })
   expect(voiceMode(undefined, true)).toEqual({ isOn: true, isHold: true })
   expect(voiceMode(undefined, undefined).isOn).toBe(false)
+})
+
+test("a typed line is told as one of the mod's commands, with what follows it", () => {
+  expect(typedCommand('/agents')).toEqual({ name: 'agents', args: '' })
+  expect(typedCommand('  /look ui blue  ')).toEqual({
+    name: 'look',
+    args: 'ui blue',
+  })
+  expect(typedCommand('/skill-manager tree')?.name).toBe('skill-manager')
+  // Claude Code's own commands, and plain text, are left to it.
+  expect(typedCommand('/compact')).toBeUndefined()
+  expect(typedCommand('run /agents for me')).toBeUndefined()
+  expect(typedCommand('')).toBeUndefined()
 })

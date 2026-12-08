@@ -1,3 +1,4 @@
+import type { CommandRunResult } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import type {
   EngineInterface,
@@ -44,6 +45,7 @@ import {
   tagSpans,
 } from '../lib/links'
 import { isPicture, THUMB_SIDE, thumbRows } from '../lib/thumb'
+import { isTurnRunning, runInstant, typedCommand } from './instant'
 import { hasDraft, setTyping } from './look'
 import { dictate } from './mic'
 import { openMenu } from './menu'
@@ -470,6 +472,126 @@ export async function startAttach($: EngineInterface): Promise<void> {
   await restoreFiles($).catch(() => undefined)
 }
 
+// /shorten, run by the command or by Enter on it while a turn is under way.
+async function runShorten(
+  $: EngineInterface,
+  args: string,
+): Promise<CommandRunResult> {
+  const wanted = args.trim().toLowerCase()
+  const mode =
+    wanted === 'all' || wanted === 'on'
+      ? 'all'
+      : wanted === 'figma'
+        ? 'figma'
+        : wanted === 'off'
+          ? 'off'
+          : undefined
+
+  if (mode === undefined) {
+    const isOpen = await openMenu($, 'controls').catch(() => false)
+
+    return isOpen
+      ? {}
+      : {
+          text: 'Use /shorten figma, /shorten all or /shorten off.',
+          isTextDisplayOnly: true,
+        }
+  }
+
+  await setPrefs($, { links: mode })
+
+  return {
+    text:
+      mode === 'all'
+        ? 'Link tags: every link. A pasted link shows as a tag named after its site, such as [github1]; Claude still gets the full link.'
+        : mode === 'figma'
+          ? 'Link tags: Figma links only. Other links are pasted in full.'
+          : 'Link tags: off. Every link is pasted in full.',
+    isTextDisplayOnly: true,
+  }
+}
+
+// /attach, the same way.
+async function runAttach(
+  $: EngineInterface,
+  typed: string,
+  limits: Limits,
+): Promise<CommandRunResult> {
+  const args = typed.trim()
+
+  if (args === 'clear') {
+    await setFiles($, () => [])
+
+    return { text: 'Attachments cleared.', isTextDisplayOnly: true }
+  }
+
+  if (args === '') {
+    return { text: await pickAndAttach($, limits), isTextDisplayOnly: true }
+  }
+
+  if (args === 'paste') {
+    return { text: await pasteAndAttach($, limits), isTextDisplayOnly: true }
+  }
+
+  const { platform } = await getMachine($)
+  const paths = parsePaths(args, platform === 'windows')
+
+  return {
+    text: await addFiles($, paths.length > 0 ? paths : [args], limits),
+    isTextDisplayOnly: true,
+  }
+}
+
+// What the prompt box was last seen to hold.
+let draft = ''
+
+// Enter was taken for a command in the box: the box is read, emptied and
+// the command run. Should the box hold something else after all, it is left
+// as it is and the next Enter is Claude Code's own.
+async function takeCommand(
+  $: EngineInterface,
+  options: PluginOptions,
+  limits: Limits,
+): Promise<void> {
+  const box = await $.prompt.read()
+  const typed = typedCommand(box.text)
+
+  draft = box.text
+
+  if (typed === undefined) {
+    return
+  }
+
+  draft = ''
+  await $.prompt.fill({ text: '', mode: 'replace' })
+  setTyping($, false)
+  await runNow($, options, limits, typed.name, typed.args)
+}
+
+// A command run from the prompt while a turn is under way: with no place
+// in the transcript to print to, what it has to say is a toast.
+async function runNow(
+  $: EngineInterface,
+  options: PluginOptions,
+  limits: Limits,
+  name: string,
+  args: string,
+): Promise<void> {
+  const answer =
+    name === 'attach'
+      ? await runAttach($, args, limits)
+      : name === 'shorten'
+        ? await runShorten($, args)
+        : await runInstant($, options, name, args)
+  const text = answer?.text ?? ''
+
+  if (text !== '') {
+    $.ui.toast(text.length > 1900 ? `${text.slice(0, 1900)}…` : text, {
+      timeoutMs: 12_000,
+    })
+  }
+}
+
 export const registerAttach = (on: On, options: PluginOptions): void => {
   const limits = limitsOf(options)
   const hasButtons = flagOption(options, 'band', true)
@@ -492,66 +614,9 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
   // `/shorten` chooses which pasted links show as short tags: Figma's, as
   // installed, every link, or none. Bare, it opens the menu, where the
   // choice is a press.
-  on('command.run', { command: 'shorten' }, async ($, e) => {
-    const wanted = e.args.trim().toLowerCase()
-    const mode =
-      wanted === 'all' || wanted === 'on'
-        ? 'all'
-        : wanted === 'figma'
-          ? 'figma'
-          : wanted === 'off'
-            ? 'off'
-            : undefined
+  on('command.run', { command: 'shorten' }, ($, e) => runShorten($, e.args))
 
-    if (mode === undefined) {
-      const isOpen = await openMenu($, 'controls').catch(() => false)
-
-      return isOpen
-        ? {}
-        : {
-            text: 'Use /shorten figma, /shorten all or /shorten off.',
-            isTextDisplayOnly: true,
-          }
-    }
-
-    await setPrefs($, { links: mode })
-
-    return {
-      text:
-        mode === 'all'
-          ? 'Link tags: every link. A pasted link shows as a tag named after its site, such as [github1]; Claude still gets the full link.'
-          : mode === 'figma'
-            ? 'Link tags: Figma links only. Other links are pasted in full.'
-            : 'Link tags: off. Every link is pasted in full.',
-      isTextDisplayOnly: true,
-    }
-  })
-
-  on('command.run', { command: 'attach' }, async ($, e) => {
-    const args = e.args.trim()
-
-    if (args === 'clear') {
-      await setFiles($, () => [])
-
-      return { text: 'Attachments cleared.', isTextDisplayOnly: true }
-    }
-
-    if (args === '') {
-      return { text: await pickAndAttach($, limits), isTextDisplayOnly: true }
-    }
-
-    if (args === 'paste') {
-      return { text: await pasteAndAttach($, limits), isTextDisplayOnly: true }
-    }
-
-    const { platform } = await getMachine($)
-    const paths = parsePaths(args, platform === 'windows')
-
-    return {
-      text: await addFiles($, paths.length > 0 ? paths : [args], limits),
-      isTextDisplayOnly: true,
-    }
-  })
+  on('command.run', { command: 'attach' }, ($, e) => runAttach($, e.args, limits))
 
   // The shortcuts answer at once and do their work after: a key waits 50 ms.
   if (attachChord !== undefined) {
@@ -621,12 +686,28 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
   // draft in the box, or nothing attached, the key is Claude Code's own.
   on('ui.key', { component: 'Prompt', key: 'return' }, ($, e, next) => {
     const isPlain = e.ctrl !== true && e.shift !== true && e.meta !== true
+    const usual = () => {
+      if (!isPlain || hasDraft() || waiting === 0) {
+        return next(e)
+      }
 
-    if (!isPlain || hasDraft() || waiting === 0) {
-      return next(e)
+      void sendFiles($).catch(() => undefined)
+
+      return {}
     }
 
-    void sendFiles($).catch(() => undefined)
+    // While Claude works, one of this mod's commands is run here and now:
+    // submitted, it would wait in the queue for the turn to end. A key has
+    // 50 ms to be answered, so the box is judged by what was last seen of it
+    // and read for certain afterwards.
+    const typed =
+      isPlain && isTurnRunning() ? typedCommand(draft) : undefined
+
+    if (typed === undefined) {
+      return usual()
+    }
+
+    void takeCommand($, options, limits).catch(() => undefined)
 
     return {}
   })
@@ -668,6 +749,7 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
     if (!isTaggingLinks()) {
       const box = await next(e)
 
+      draft = box.text
       setTyping($, box.text !== '')
 
       return hasPasteChips
@@ -759,6 +841,7 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
       }
     }
 
+    draft = settled.text
     setTyping($, settled.text !== '')
 
     return {
@@ -774,6 +857,11 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    // The person's own line has left the box.
+    if (e.origin.kind === 'composer') {
+      draft = ''
+    }
+
     const files = await read($, attachments).catch(() => [])
     const isComposed = e.origin.kind === 'composer' && e.isMeta !== true
     const isTyped = isComposed && e.command === undefined

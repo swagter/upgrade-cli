@@ -118,6 +118,8 @@ export const guideSections = (keys: GuideKeys): Section[] => [
         'every skill and where it lives; import or merge',
       ],
       ['/skill-manager tree', 'the same as text'],
+      ['figma skill', 'Claude knows your [figma1] tags and how to work with Figma'],
+      ['agentation skill', 'Claude knows the Agentation feedback tool when you name it'],
     ],
   },
   {
@@ -125,9 +127,9 @@ export const guideSections = (keys: GuideKeys): Section[] => [
     rows: [
       ['/agents', 'start agents on tasks and watch each in its own tab'],
       ['/agent-tabs', 'the same pane, under a second name'],
-      ['alt+left | alt+right', 'in that pane: the tab before, the tab after'],
+      ['tabs', 'click one, or Tab to it and press Enter'],
       ['in a tab', 'what the agent is doing, its answer, tell it, stop it'],
-      ['agentation skill', 'Claude knows the Agentation feedback tool when you name it'],
+      ['first tab', 'the kind of agent, its model and its thinking effort'],
     ],
   },
   {

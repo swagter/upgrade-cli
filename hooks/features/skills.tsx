@@ -1,3 +1,4 @@
+import type { CommandRunResult } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
@@ -424,31 +425,38 @@ export async function openSkills(
   })
 }
 
-export const registerSkills = (on: On, options: PluginOptions): void => {
-  on('command.run', { command: 'skill-manager' }, async ($, e) => {
-    const index = await rescan($, options)
-    const asText = () =>
-      index.skills
-        .flatMap(skill => [
-          `■ ${skill.name}`,
-          ...treeLines(index, skill).map(line => `  ${line}`),
-        ])
-        .join('\n')
+// /skill-manager, run by the command or by Enter on it while a turn is under way.
+export async function runSkills(
+  $: EngineInterface,
+  args: string,
+  options: PluginOptions,
+): Promise<CommandRunResult> {
+  const index = await rescan($, options)
+  const asText = () =>
+    index.skills
+      .flatMap(skill => [
+        `■ ${skill.name}`,
+        ...treeLines(index, skill).map(line => `  ${line}`),
+      ])
+      .join('\n')
 
-    if (e.args.trim() === 'tree') {
-      return { text: asText(), isTextDisplayOnly: true }
-    }
+  if (args.trim() === 'tree') {
+    return { text: asText(), isTextDisplayOnly: true }
+  }
 
-    const opened = await $.ui.open({
-      id: PANE,
-      title: 'Skills',
-      focus: true,
-      closeOnEscape: true,
-      placement: 'full',
-    })
-
-    return opened.isPlaced ? {} : { text: asText(), isTextDisplayOnly: true }
+  const opened = await $.ui.open({
+    id: PANE,
+    title: 'Skills',
+    focus: true,
+    closeOnEscape: true,
+    placement: 'full',
   })
+
+  return opened.isPlaced ? {} : { text: asText(), isTextDisplayOnly: true }
+}
+
+export const registerSkills = (on: On, options: PluginOptions): void => {
+  on('command.run', { command: 'skill-manager' }, ($, e) => runSkills($, e.args, options))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Select, Text } = $.ui.resolve(e)

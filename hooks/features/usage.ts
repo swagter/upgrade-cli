@@ -1,3 +1,4 @@
+import type { CommandRunResult } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import type {
   EngineInterface,
@@ -214,6 +215,16 @@ export async function startUsage($: EngineInterface): Promise<void> {
   })
 }
 
+// /usage-meter, run by the command or by Enter on it while a turn is under way.
+export async function runUsage(
+  $: EngineInterface,
+): Promise<CommandRunResult> {
+  return {
+    text: meterLine(await read($, usage), await $.clock.now()),
+    isTextDisplayOnly: true,
+  }
+}
+
 export const registerUsage = (on: On, options: PluginOptions): void => {
   if (!flagOption(options, 'meter', true)) {
     return
@@ -230,10 +241,7 @@ export const registerUsage = (on: On, options: PluginOptions): void => {
     return next(e)
   })
 
-  on('command.run', { command: 'usage-meter' }, async $ => ({
-    text: meterLine(await read($, usage), await $.clock.now()),
-    isTextDisplayOnly: true,
-  }))
+  on('command.run', { command: 'usage-meter' }, ($) => runUsage($))
 }
 
 // Adds a finished turn's tokens to the session's count and to the tallies.

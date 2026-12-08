@@ -14,13 +14,15 @@ npx swagter/upgrade-cli
 
 That is all: 1UP is then on in every folder you start Claude Code in, and greets you with a quick start. Run it again later to update.
 
+The same command adds [Figma's own plugin](https://github.com/figma/mcp-server-guide) (its skills and its connector) if you have no Figma plugin yet; sign in with `/mcp` the first time you use it. To leave it out: `npx swagter/upgrade-cli --no-figma`.
+
 No Node on your machine? Claude Code's own installer does the same:
 
 ```
 claude plugin install 1up --marketplace swagter/upgrade-cli
 ```
 
-or, at Claude Code's prompt, `/plugin install 1up --marketplace swagter/upgrade-cli`.
+or, at Claude Code's prompt, `/plugin install 1up --marketplace swagter/upgrade-cli`. Installed this way, Figma's plugin is a second line: `claude plugin install figma@claude-plugins-official`.
 
 Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgcimperman). 1UP is an independent project: it is not made or endorsed by Anthropic.
 
@@ -35,6 +37,7 @@ Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgci
 | **Look** | Accent and code colors with `/look`, terminal fonts with `/font`. |
 | **Skill manager** | Every skill and where it lives, with import and merge. |
 | **Agents** | Start several agents from one pane and follow each in its own tab: what it is doing, what it answered, a field to tell it something, a button to stop it. |
+| **Figma skill** | Claude knows how 1UP's `[figma1]` tags map to links, which of Figma's tools and skills to use, and how to connect Figma when it is not. |
 | **Agentation skill** | Claude knows what [Agentation](https://www.agentation.com/) is: how to read its feedback, its watch mode, and how to set it up when you ask. Nothing is installed into your project; it is only proposed for React web apps. |
 | **Extras** | The pixel mascot, a chime after long tasks, a friendlier question dialog. |
 
@@ -50,8 +53,12 @@ Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgci
 | `/look` | Opens the colors pane. `/look ui orange`, `blue` or `purple` sets the interface's accent and `/look ui lines` dims the prompt lines until you type; `/look code warm`, `ocean`, `violet` or `default` sets the colors of code in replies; `/look reset` undoes it all. |
 | `/font` | Picks a terminal font. `/font <name>` sets one by name, `/font reset` puts the old one back. |
 | `/skill-manager` | Opens the skills pane. `/skill-manager tree` prints it as text. |
-| `/agents` | Opens the agents pane (`/agent-tabs` is the same). The first tab starts an agent on a task (pick its kind and model, type the task, Enter); every agent then has a tab of its own. `alt+left` and `alt+right` switch tabs, `alt+n` goes back to the first. |
+| `/agents` | Opens the agents pane (`/agent-tabs` is the same). The first tab starts an agent on a task (pick its kind, model and thinking effort, type the task, Enter); every agent then has a tab of its own. Click a tab, or move to it with Tab and press Enter. |
 | `/chime` | Plays the chime that marks a finished long task. |
+
+Every one of these runs at once, also while Claude is working: press Enter on the command and it is done there and then, without waiting in the queue for the turn to end. What a command would print shows as a note at the top right instead.
+
+After you press Stop, Claude Code starts nothing a mod asks for until you send a message. An agent started in that moment is held in the agents pane and starts with your next message.
 
 ## Shortcuts
 

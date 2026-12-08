@@ -1,3 +1,4 @@
+import type { CommandRunResult } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
@@ -865,30 +866,36 @@ export async function openFont($: EngineInterface): Promise<void> {
   })
 }
 
+// /font, run by the command or by Enter on it while a turn is under way.
+export async function runFont(
+  $: EngineInterface,
+  typed: string,
+): Promise<CommandRunResult> {
+  const args = typed.trim()
+
+  if (args === 'reset') {
+    await reset($)
+
+    return { text: (await read($, fontUi)).note, isTextDisplayOnly: true }
+  }
+
+  if (args !== '') {
+    const font = CATALOG.find(
+      one => one.family.toLowerCase() === args.toLowerCase(),
+    )
+
+    await (font === undefined ? useInstalled($, args) : useCatalogFont($, font))
+
+    return { text: (await read($, fontUi)).note, isTextDisplayOnly: true }
+  }
+
+  await openFont($)
+
+  return {}
+}
+
 export const registerFont = (on: On): void => {
-  on('command.run', { command: 'font' }, async ($, e) => {
-    const args = e.args.trim()
-
-    if (args === 'reset') {
-      await reset($)
-
-      return { text: (await read($, fontUi)).note, isTextDisplayOnly: true }
-    }
-
-    if (args !== '') {
-      const font = CATALOG.find(
-        one => one.family.toLowerCase() === args.toLowerCase(),
-      )
-
-      await (font === undefined ? useInstalled($, args) : useCatalogFont($, font))
-
-      return { text: (await read($, fontUi)).note, isTextDisplayOnly: true }
-    }
-
-    await openFont($)
-
-    return {}
-  })
+  on('command.run', { command: 'font' }, ($, e) => runFont($, e.args))
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Text } = $.ui.resolve(e)

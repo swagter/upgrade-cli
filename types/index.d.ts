@@ -104,6 +104,7 @@ export type UpgradePackAgent = {
   status: string
   label: string
   model: string
+  effort: string
   startTime: number
   tokens: number
   window: number
@@ -120,6 +121,8 @@ export type UpgradePackAgents = {
   kinds: string[]
   kind: string
   model: string
+  effort: string
+  held: string
   now: number
   note: string
 }

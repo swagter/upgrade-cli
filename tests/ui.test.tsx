@@ -528,3 +528,60 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   expect(await pane.find({ key: 'stop' })).toBeUndefined()
   await pane.unmount()
 })
+
+test('an agent refused after a Stop is held, and started when that is over', async ($, on) => {
+  let isStopped = true
+  const efforts: unknown[] = []
+
+  mock.clock(on)
+  on('agent.spawn', (_$, e) => {
+    efforts.push((e as unknown as Record<string, unknown>)['effort'])
+
+    return isStopped
+      ? { deny: 'the session was stopped and nobody has sent input since' }
+      : { model: 'sample-model', agentId: 'a1' }
+  })
+  on('agent.list', () => ({
+    value: isStopped
+      ? []
+      : [
+          {
+            id: 'a1',
+            description: 'Tidy the notes',
+            type: 'general-purpose',
+            status: 'running' as const,
+            kind: 'local_agent' as const,
+            taskStatus: 'running' as const,
+            label: 'Reading',
+            startTime: 0,
+            cwd: '/work',
+            tokenCount: 0,
+            tokenSamples: [],
+            hasRow: true,
+          },
+        ],
+  }))
+  on('session.messages', () => ({ value: [] }))
+
+  const pane = await $.ui.mount(AGENTS)
+
+  for (const key of ['effort:', 'effort:low', 'effort:high', 'effort:max']) {
+    expect(await pane.find({ key })).toBeDefined()
+  }
+
+  await pane.input({ key: 'task', text: 'Tidy the notes' })
+  expect(await pane.find({ key: 'held:start' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /Tidy the notes/ })).toBeDefined()
+  expect(await pane.find({ key: 'tab:a1' })).toBeUndefined()
+
+  // Still stopped: it stays held. Then the person's message lifts the Stop.
+  await pane.press({ key: 'held:start' })
+  expect(await pane.find({ key: 'held:start' })).toBeDefined()
+  isStopped = false
+  await pane.press({ key: 'held:start' })
+  expect(await pane.find({ key: 'tab:a1' })).toBeDefined()
+  expect(await pane.find({ key: 'held:start' })).toBeUndefined()
+  // No effort was chosen, so none was sent.
+  expect(efforts.every(effort => effort === undefined)).toBe(true)
+  await pane.unmount()
+})

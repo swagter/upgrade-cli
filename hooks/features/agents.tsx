@@ -1,5 +1,10 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On, RenderChildren } from 'claude-code'
+import type {
+  CommandRunResult,
+  EngineInterface,
+  On,
+  RenderChildren,
+} from 'claude-code'
 
 import { C, isChord, parseChord } from '../lib/format'
 import { getAccent, getTint } from '../lib/look'
@@ -28,6 +33,7 @@ export type AgentRow = {
   // What it says it is doing.
   label: string
   model: string
+  effort: string
   startTime: number
   tokens: number
   window: number
@@ -44,19 +50,27 @@ const agents = atom(
     kinds: ['general-purpose', 'Explore', 'Plan'],
     kind: 'general-purpose',
     model: '',
+    effort: '',
+    held: '',
     now: 0,
     note: '',
   },
-  { shape: 'agents-1' },
+  { shape: 'agents-2' },
 )
 
+const MODEL_NAMES = ['fable', 'opus', 'sonnet', 'haiku'] as const
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+const SAME = 'Same as this session'
+
 const MODELS: readonly (readonly [string, string])[] = [
-  ['', 'Same as this session'],
-  ['fable', 'Fable'],
-  ['opus', 'Opus'],
-  ['sonnet', 'Sonnet'],
-  ['haiku', 'Haiku'],
+  ['', SAME],
+  ...MODEL_NAMES.map(name => [name, name[0]?.toUpperCase() + name.slice(1)] as const),
 ]
+
+// After the person presses Stop, Claude Code starts nothing a mod asks for
+// until they send a message. Whether a refusal is that one.
+export const isStopHold = (reason: string): boolean =>
+  /stopp?ed/i.test(reason) && /input/i.test(reason)
 
 export const isActive = (status: string): boolean =>
   status === 'pending' || status === 'running' || status === 'waiting'
@@ -218,6 +232,7 @@ async function refresh($: EngineInterface): Promise<void> {
       status: one.status,
       label: one.label,
       model: one.model ?? '',
+      effort: one.effort === undefined ? '' : String(one.effort),
       startTime: one.startTime,
       tokens: one.tokenCount,
       window: one.contextWindowSize ?? 0,
@@ -266,7 +281,15 @@ async function refresh($: EngineInterface): Promise<void> {
   }
 
   if (JSON.stringify(after) !== JSON.stringify(before)) {
-    await update($, agents, state => ({ ...after, note: state.note, kind: state.kind, model: state.model, kinds: state.kinds }))
+    // Only what was looked at: a choice made meanwhile stays.
+    await update($, agents, state => ({
+      ...state,
+      tab: after.tab,
+      list: after.list,
+      feed: after.feed,
+      answer: after.answer,
+      now: after.now,
+    }))
   }
 }
 
@@ -323,19 +346,53 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
 
   const state = await read($, agents)
   const known = new Set(state.list.map(one => one.id))
-  const started = await $.agent
-    .spawn({
-      prompt,
-      description: firstLine(prompt.split(/\s+/).slice(0, 6).join(' '), 40),
-      subagentType: state.kind,
-      ...(state.model === '' ? {} : { model: state.model }),
-    })
-    .catch((error: unknown) => ({
-      deny: error instanceof Error ? error.message : 'the agent could not be started',
-    }))
+  const description = firstLine(prompt.split(/\s+/).slice(0, 6).join(' '), 40)
+  const model = MODEL_NAMES.find(one => one === state.model)
+  const effort = EFFORTS.find(one => one === state.effort)
+  const failed = (error: unknown) => ({
+    deny:
+      error instanceof Error ? error.message : 'the agent could not be started',
+    agentId: undefined,
+  })
+  // An effort is said through the Agent tool, which alone takes one. Its
+  // call answers when the agent is under way; should it hold on until the
+  // agent ends instead, the pane goes on after a few seconds without it.
+  const soon = new Promise<{ deny?: string; agentId?: string }>(resolve => {
+    $.clock.after(4000, () => resolve({}))
+  })
+  const started: { deny?: string; agentId?: string } =
+    effort === undefined
+      ? await $.agent
+          .spawn({
+            prompt,
+            description,
+            subagentType: state.kind,
+            ...(model === undefined ? {} : { model }),
+          })
+          .catch(failed)
+      : await Promise.race([
+          $.tool
+            .call({
+              tool: 'Agent',
+              prompt,
+              description,
+              subagent_type: state.kind,
+              ...(model === undefined ? {} : { model }),
+              effort,
+            })
+            .then(done => ({ deny: done.deny, agentId: undefined }))
+            .catch(failed),
+          soon,
+        ])
 
   if (started.deny !== undefined) {
-    await say($, `Not started: ${started.deny}`)
+    // Held back by a Stop: kept, and started once the person's next message
+    // lets it.
+    await update($, agents, now => ({
+      ...now,
+      held: isStopHold(started.deny ?? '') ? prompt : now.held,
+      note: isStopHold(started.deny ?? '') ? '' : `Not started: ${started.deny}`,
+    }))
 
     return
   }
@@ -355,12 +412,23 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
   await update($, agents, now => ({
     ...now,
     tab: id ?? now.tab,
+    held: now.held === prompt ? '' : now.held,
     note:
       id === undefined
         ? 'Started. Its tab appears once the engine lists it.'
         : 'Started. It works in the background; this tab shows what it does.',
   }))
   await refresh($)
+}
+
+// Starts the agent a Stop held back, where there is one. Called when the
+// person's next message starts a turn, and by the pane's own button.
+export async function startHeld($: EngineInterface): Promise<void> {
+  const { held } = await read($, agents)
+
+  if (held !== '') {
+    await startAgent($, held)
+  }
 }
 
 async function tellAgent(
@@ -461,6 +529,16 @@ export async function openAgents($: EngineInterface): Promise<boolean> {
   return opened.isPlaced
 }
 
+// /agents and /agent-tabs, run by the command or by Enter on it while a
+// turn is under way.
+export async function runAgents(
+  $: EngineInterface,
+): Promise<CommandRunResult> {
+  return (await openAgents($).catch(() => false))
+    ? {}
+    : { text: 'The agents pane needs a wider window.', isTextDisplayOnly: true }
+}
+
 export async function startAgents($: EngineInterface): Promise<void> {
   // Claude Code keeps the name for a wizard it has taken out, so the name
   // cannot be registered: the hook below answers the command instead. Where
@@ -480,11 +558,7 @@ export const registerAgents = (on: On): void => {
   on('command.run', { command: 'agents' }, async ($, e, next) =>
     (await openAgents($).catch(() => false)) ? {} : next(e),
   )
-  on('command.run', { command: 'agent-tabs' }, async $ =>
-    (await openAgents($).catch(() => false))
-      ? {}
-      : { text: 'The agents pane needs a wider window.', isTextDisplayOnly: true },
-  )
+  on('command.run', { command: 'agent-tabs' }, $ => runAgents($))
 
   // Closed: nothing is looked at until it opens again.
   on('ui.close', { id: PANE }, ($, e, next) => {
@@ -495,6 +569,8 @@ export const registerAgents = (on: On): void => {
   })
 
   // alt+left and alt+right walk the tabs; alt+n is the tab that starts one.
+  // Heard where the pane sits in a dock: seated over the whole window, a
+  // pane's keys are not raised, and its tabs are pressed like any button.
   for (const [name, step] of [
     ['alt+right', 1],
     ['alt+left', -1],
@@ -619,6 +695,19 @@ export const registerAgents = (on: On): void => {
               ),
             ),
           )}
+          {section(
+            'EFFORT',
+            'how hard it thinks',
+            [['', SAME] as const, ...EFFORTS.map(one => [one, one] as const)].map(
+              ([effort, label]) =>
+                choice(
+                  `effort:${effort}`,
+                  label,
+                  state.effort === effort,
+                  press(() => update($, agents, now => ({ ...now, effort }))),
+                ),
+            ),
+          )}
           <Box marginTop={1}>
             <Input
               key="task"
@@ -631,6 +720,30 @@ export const registerAgents = (on: On): void => {
               }}
             />
           </Box>
+          {state.held !== '' && (
+            <Box flexDirection="column" marginTop={1}>
+              <Box flexDirection="row" columnGap={1}>
+                <Text color={accent} bold>
+                  ■ HELD
+                </Text>
+                <Text>{firstLine(state.held, 90)}</Text>
+              </Box>
+              <Box paddingLeft={2}>
+                <Text dimColor>
+                  After a Stop, Claude Code starts nothing new until you send a
+                  message. This agent starts with your next one.
+                </Text>
+              </Box>
+              <Box flexDirection="row" columnGap={3} paddingLeft={2}>
+                {action('held:start', 'Try now', press(() => startHeld($)))}
+                {action(
+                  'held:drop',
+                  'Drop it',
+                  press(() => update($, agents, now => ({ ...now, held: '' }))),
+                )}
+              </Box>
+            </Box>
+          )}
           <Box flexDirection="column" marginTop={1}>
             <Box flexDirection="row" columnGap={1}>
               <Text color={accent} bold>
@@ -661,6 +774,7 @@ export const registerAgents = (on: On): void => {
       const facts = [
         row.type,
         row.model,
+        row.effort === '' ? '' : `${row.effort} effort`,
         timeOf(row),
         row.tokens > 0 ? tokensText(row.tokens, row.window) : '',
       ].filter(part => part !== '')
@@ -762,7 +876,7 @@ export const registerAgents = (on: On): void => {
           )}
         </Box>
         <Text dimColor>
-          alt+← alt+→ switch tabs · alt+n new · Tab moves · Enter presses · Esc closes
+          click a tab, or Tab to it and press Enter · Esc closes
         </Text>
         {shown === undefined ? starting() : watching(shown)}
         <Box marginTop={1}>

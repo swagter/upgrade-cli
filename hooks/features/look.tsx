@@ -1,3 +1,4 @@
+import type { CommandRunResult } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
@@ -311,59 +312,65 @@ export async function openLook($: EngineInterface): Promise<void> {
   })
 }
 
-export const registerLook = (on: On): void => {
-  on('command.run', { command: 'look' }, async ($, e) => {
-    const wanted = e.args.trim().toLowerCase()
-    const said = (note: string, done: string) => ({
-      text: note === '' ? done : `${done} ${note}`,
-      isTextDisplayOnly: true as const,
+// /look, run by the command or by Enter on it while a turn is under way.
+export async function runLook(
+  $: EngineInterface,
+  args: string,
+): Promise<CommandRunResult> {
+  const wanted = args.trim().toLowerCase()
+  const said = (note: string, done: string) => ({
+    text: note === '' ? done : `${done} ${note}`,
+    isTextDisplayOnly: true as const,
+  })
+
+  const request = lookRequest(wanted)
+
+  if (request.kind === 'accent') {
+    return said(
+      await apply($, { accent: request.name }),
+      `UI accent: ${request.name}.`,
+    )
+  }
+
+  if (request.kind === 'code') {
+    return said(
+      await apply($, { code: request.name }),
+      `Code colors: ${request.name === 'engine' ? 'default' : request.name}.`,
+    )
+  }
+
+  if (request.kind === 'lines') {
+    const note = await apply($, { dimLines: !saved.dimLines })
+
+    return said(
+      note,
+      saved.dimLines
+        ? 'UI: prompt lines dim until you type.'
+        : 'UI: prompt lines back to normal.',
+    )
+  }
+
+  if (request.kind === 'reset') {
+    const note = await apply($, {
+      accent: 'orange',
+      code: 'engine',
+      dimLines: false,
     })
 
-    const request = lookRequest(wanted)
+    return said(note, 'Look reset.')
+  }
 
-    if (request.kind === 'accent') {
-      return said(
-        await apply($, { accent: request.name }),
-        `UI accent: ${request.name}.`,
-      )
-    }
+  if (request.kind === 'unknown') {
+    return said('', request.said)
+  }
 
-    if (request.kind === 'code') {
-      return said(
-        await apply($, { code: request.name }),
-        `Code colors: ${request.name === 'engine' ? 'default' : request.name}.`,
-      )
-    }
+  await openLook($)
 
-    if (request.kind === 'lines') {
-      const note = await apply($, { dimLines: !saved.dimLines })
+  return {}
+}
 
-      return said(
-        note,
-        saved.dimLines
-          ? 'UI: prompt lines dim until you type.'
-          : 'UI: prompt lines back to normal.',
-      )
-    }
-
-    if (request.kind === 'reset') {
-      const note = await apply($, {
-        accent: 'orange',
-        code: 'engine',
-        dimLines: false,
-      })
-
-      return said(note, 'Look reset.')
-    }
-
-    if (request.kind === 'unknown') {
-      return said('', request.said)
-    }
-
-    await openLook($)
-
-    return {}
-  })
+export const registerLook = (on: On): void => {
+  on('command.run', { command: 'look' }, ($, e) => runLook($, e.args))
 
   on('prompt.change', ($, e, next) => {
     setTyping($, e.text !== '')

@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 // Installs 1UP into Claude Code with one command: `npx swagter/upgrade-cli`.
 // It runs Claude Code's own installer, at the user scope, so 1UP loads in
-// every folder from then on. `--print` shows the command and runs nothing.
+// every folder from then on. It then adds Figma's own plugin (its skills and
+// its connector) where none is installed; `--no-figma` leaves that out.
+// `--print` shows the commands and runs nothing.
 const { spawnSync } = require('node:child_process')
 
 const SOURCE = 'swagter/upgrade-cli'
 const INSTALL = `claude plugin install 1up --marketplace ${SOURCE}`
 const UPDATE = 'claude plugin update 1up@1up'
+const FIGMA = 'claude plugin install figma@claude-plugins-official'
+const hasFigmaStep = !process.argv.includes('--no-figma')
 
 if (process.argv.includes('--print')) {
-  console.log(INSTALL)
+  console.log(hasFigmaStep ? `${INSTALL}
+${FIGMA}` : INSTALL)
   process.exit(0)
 }
 
@@ -24,11 +29,39 @@ if (!run('claude --version', false)) {
   process.exit(1)
 }
 
+// Whether a plugin of this name is installed, from any source.
+const hasPlugin = name => {
+  const listed = spawnSync('claude plugin list --json', {
+    shell: true,
+    encoding: 'utf8',
+  })
+
+  try {
+    return JSON.parse(listed.stdout).some(plugin =>
+      String(plugin.id).startsWith(`${name}@`),
+    )
+  } catch {
+    return false
+  }
+}
+
+// Figma's own plugin, where there is none yet. 1UP works without it, so a
+// failure here is said and nothing more.
+const addFigma = () =>
+  hasPlugin('figma')
+    ? 'Figma plugin: already installed.'
+    : run(FIGMA)
+      ? 'Figma plugin: installed. Run /mcp in Claude Code to sign in to Figma.'
+      : `Figma plugin: not added. Any time: ${FIGMA}`
+
 // A second run brings an installed 1UP up to date.
 if (run(INSTALL) || run(UPDATE)) {
+  const figma = hasFigmaStep ? addFigma() : ''
+
   console.log(
     [
       '',
+      ...(figma === '' ? [] : [figma, '']),
       'Thanks for installing 1UP by Jorg Cimperman (https://x.com/jorgcimperman)',
       '',
       'Quick start',

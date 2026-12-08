@@ -1,3 +1,4 @@
+import type { CommandRunResult } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
 import { numberOption } from '../lib/format'
@@ -50,13 +51,21 @@ export async function chimeAfter(
   }
 }
 
-export const registerChime = (on: On, options: PluginOptions): void => {
-  const minutes = numberOption(options, 'chimeMinutes', 5)
-
-  on('command.run', { command: 'chime' }, async $ => ({
+// /chime, run by the command or by Enter on it while a turn is under way.
+export async function runChime(
+  $: EngineInterface,
+  minutes: number,
+): Promise<CommandRunResult> {
+  return {
     text: (await playSound($, DING))
       ? `Chime played. Choose when it sounds in the menu (/guide): every task, tasks of ${minutes} minutes or more, or never.`
       : 'The chime could not play on this machine.',
     isTextDisplayOnly: true,
-  }))
+  }
+}
+
+export const registerChime = (on: On, options: PluginOptions): void => {
+  const minutes = numberOption(options, 'chimeMinutes', 5)
+
+  on('command.run', { command: 'chime' }, ($) => runChime($, minutes))
 }

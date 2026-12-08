@@ -1,3 +1,4 @@
+import type { CommandRunResult } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import type {
   EngineInterface,
@@ -150,17 +151,24 @@ export async function openMenu(
   return opened.isPlaced
 }
 
+// /guide, run by the command or by Enter on it while a turn is under way.
+export async function runGuide(
+  $: EngineInterface,
+  args: string,
+  keys: ReturnType<typeof guideKeys>,
+): Promise<CommandRunResult> {
+  const isOpen =
+    args.trim() !== 'text' && (await openMenu($, 'guide').catch(() => false))
+
+  return isOpen ? {} : { text: guideText(keys), isTextDisplayOnly: true }
+}
+
 export const registerMenu = (on: On, options: PluginOptions): void => {
   const keys = guideKeys(options)
   const menuChord = parseChord(keys.menu)
 
   // `/guide` opens the menu on its guide; `/guide text` prints the guide.
-  on('command.run', { command: 'guide' }, async ($, e) => {
-    const isOpen =
-      e.args.trim() !== 'text' && (await openMenu($, 'guide').catch(() => false))
-
-    return isOpen ? {} : { text: guideText(keys), isTextDisplayOnly: true }
-  })
+  on('command.run', { command: 'guide' }, ($, e) => runGuide($, e.args, keys))
 
   // The key answers at once and does its work after: a key waits 50 ms.
   if (menuChord !== undefined) {

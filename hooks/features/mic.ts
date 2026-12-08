@@ -1,3 +1,4 @@
+import type { CommandRunResult } from 'claude-code'
 import { atom, update } from 'claude-code'
 import type { EngineInterface, On, PluginOptions } from 'claude-code'
 
@@ -479,77 +480,84 @@ export async function startMic($: EngineInterface): Promise<void> {
   await showListening($, false)
 }
 
+// /mic, run by the command or by Enter on it while a turn is under way.
+export async function runMic(
+  $: EngineInterface,
+  args: string,
+  options: PluginOptions,
+): Promise<CommandRunResult> {
+  const wanted = args.trim().toLowerCase()
+
+  // `/mic setup` shows how to get Wispr Flow going, a button to each step.
+  if (wanted === 'setup') {
+    return (await openSetup($).catch(() => false))
+      ? {}
+      : {
+          text: await setupTextHere(
+            $,
+            textOption(options, 'micKey', 'alt+d').trim(),
+          ),
+          isTextDisplayOnly: true,
+        }
+  }
+
+  // `/mic switch` picks the service again.
+  if (wanted === 'switch') {
+    const found = await available($)
+    const before = await $.store.get(STORE_KEY).catch(() => undefined)
+
+    if (found.length === 1) {
+      return {
+        text: `Mic: ${LABELS[found[0] ?? 'system']} is the only dictation service found on this machine.`,
+        isTextDisplayOnly: true,
+      }
+    }
+
+    await $.store.delete(STORE_KEY)
+    const picked = await choose($)
+
+    // Nothing picked: the service in use before stays.
+    if (picked === undefined && isProvider(before)) {
+      await $.store.set(STORE_KEY, before)
+    }
+
+    return {
+      text:
+        picked === undefined
+          ? isProvider(before)
+            ? `Mic: still using ${LABELS[before]}.`
+            : 'Mic: no service chosen.'
+          : `Mic: using ${LABELS[picked]}. ${SWITCH_HINT}`,
+      isTextDisplayOnly: true,
+    }
+  }
+
+  if (isProvider(wanted)) {
+    const found = await available($)
+
+    if (!found.includes(wanted)) {
+      return {
+        text: `Mic: ${LABELS[wanted]} is not available on this machine.`,
+        isTextDisplayOnly: true,
+      }
+    }
+
+    hasFallen = false
+    await $.store.set(STORE_KEY, wanted)
+
+    return {
+      text: `Mic: using ${LABELS[wanted]}. ${SWITCH_HINT}`,
+      isTextDisplayOnly: true,
+    }
+  }
+
+  // Listening can take a minute, so the command starts it and answers at
+  // once; what comes of it is said in a toast.
+  void dictate($, options).catch(() => undefined)
+
+  return {}
+}
+
 export const registerMic = (on: On, options: PluginOptions): void => {
-  on('command.run', { command: 'mic' }, async ($, e) => {
-    const wanted = e.args.trim().toLowerCase()
-
-    // `/mic setup` shows how to get Wispr Flow going, a button to each step.
-    if (wanted === 'setup') {
-      return (await openSetup($).catch(() => false))
-        ? {}
-        : {
-            text: await setupTextHere(
-              $,
-              textOption(options, 'micKey', 'alt+d').trim(),
-            ),
-            isTextDisplayOnly: true,
-          }
-    }
-
-    // `/mic switch` picks the service again.
-    if (wanted === 'switch') {
-      const found = await available($)
-      const before = await $.store.get(STORE_KEY).catch(() => undefined)
-
-      if (found.length === 1) {
-        return {
-          text: `Mic: ${LABELS[found[0] ?? 'system']} is the only dictation service found on this machine.`,
-          isTextDisplayOnly: true,
-        }
-      }
-
-      await $.store.delete(STORE_KEY)
-      const picked = await choose($)
-
-      // Nothing picked: the service in use before stays.
-      if (picked === undefined && isProvider(before)) {
-        await $.store.set(STORE_KEY, before)
-      }
-
-      return {
-        text:
-          picked === undefined
-            ? isProvider(before)
-              ? `Mic: still using ${LABELS[before]}.`
-              : 'Mic: no service chosen.'
-            : `Mic: using ${LABELS[picked]}. ${SWITCH_HINT}`,
-        isTextDisplayOnly: true,
-      }
-    }
-
-    if (isProvider(wanted)) {
-      const found = await available($)
-
-      if (!found.includes(wanted)) {
-        return {
-          text: `Mic: ${LABELS[wanted]} is not available on this machine.`,
-          isTextDisplayOnly: true,
-        }
-      }
-
-      hasFallen = false
-      await $.store.set(STORE_KEY, wanted)
-
-      return {
-        text: `Mic: using ${LABELS[wanted]}. ${SWITCH_HINT}`,
-        isTextDisplayOnly: true,
-      }
-    }
-
-    // Listening can take a minute, so the command starts it and answers at
-    // once; what comes of it is said in a toast.
-    void dictate($, options).catch(() => undefined)
-
-    return {}
-  })
+  on('command.run', { command: 'mic' }, ($, e) => runMic($, e.args, options))
 }

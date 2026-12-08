@@ -7,8 +7,10 @@ import {
   agentTurnDone,
   registerAgents,
   startAgents,
+  startHeld,
 } from './features/agents'
 import { registerAsk } from './features/ask'
+import { turnBegan, turnEnded } from './features/instant'
 import { registerAttach, startAttach } from './features/attach'
 import { chimeAfter, registerChime, startChime } from './features/chime'
 import { refreshGlyphs, registerFont, startFont } from './features/font'
@@ -112,7 +114,25 @@ export const register: Register = (on, options) => {
     return started
   })
 
+  // Known so that Enter on one of the mod's commands can run it at once
+  // while a turn is under way.
+  on('turn.start', ($, e, next) => {
+    turnBegan(e.agentId)
+
+    // An agent a Stop held back starts now that the person's message is in:
+    // a moment later, so it is no part of this turn's own start.
+    if (e.agentId === undefined) {
+      $.clock.after(1000, () => {
+        void startHeld($).catch(() => undefined)
+      })
+    }
+
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
+    turnEnded(e.agentId)
+
     const done = await next(e)
 
     if (hasMeter) {
