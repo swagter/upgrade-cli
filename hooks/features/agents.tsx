@@ -385,6 +385,9 @@ const KIND_SHORT: Record<string, string> = {
   Plan: 'Plan, reads only',
 }
 
+// The pane's close button: a cross two cells wide, which is a square.
+const CLOSE_FACE = 'Ｘ'
+
 // The mic button's face while it listens, as by the prompt.
 const PAUSE_FACE = '\u2590 \u258c'
 
@@ -2772,19 +2775,38 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
 
     return (
       <Box flexDirection="column" paddingX={1}>
-        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
-          <Text color={C.ink} backgroundColor={accent} bold>
-            {` ▚ ${NAME} `}
-          </Text>
-          {tab(NEW, '+ New')}
-          {state.list.map((row, index) =>
-            tab(
-              row.id,
-              `${index + 1} ${firstLine(row.name, 18)}`,
-              row.status,
-              state.unread.includes(row.id),
-            ),
-          )}
+        <Box flexDirection="row" justifyContent="space-between">
+          <Box flexDirection="row" columnGap={1} flexWrap="wrap" flexShrink={1}>
+            <Text color={C.ink} backgroundColor={accent} bold>
+              {` ▚ ${NAME} `}
+            </Text>
+            {tab(NEW, '+ New')}
+            {state.list.map((row, index) =>
+              tab(
+                row.id,
+                `${index + 1} ${firstLine(row.name, 18)}`,
+                row.status,
+                state.unread.includes(row.id),
+              ),
+            )}
+          </Box>
+          {/* The pane's own close button, at the right end of the row. A cell
+              is twice as tall as it is wide, so two cells are a square, and a
+              mark two cells wide fills it from the middle. Claude Code's own
+              mark on the frame is not the mod's to draw. */}
+          <Box flexShrink={0} marginLeft={1}>
+            <Button
+              key="pane:close"
+              plain
+              label="close the agents pane"
+              hover={{ scope: 'pane:close', inverse: true }}
+              onPress={press(() => $.ui.close({ id: PANE }))}
+            >
+              <Text color={getButtonInk()} backgroundColor={grey}>
+                {CLOSE_FACE}
+              </Text>
+            </Button>
+          </Box>
         </Box>
         {terminal !== undefined && keyStrip(terminal.Client)}
         {shown !== undefined && watchingHead(shown)}
