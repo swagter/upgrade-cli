@@ -1,4 +1,4 @@
-# 1UP
+# upgrade-cli
 
 **Power-ups for Claude Code.** An 8-bit set of buttons, tags and meters for the terminal: attach files with a `+`, talk instead of type, keep long links out of your prompt, and see what a session costs.
 
@@ -12,7 +12,7 @@ One command, in any terminal:
 npx upgrade-cli
 ```
 
-That is all: 1UP is then on in every folder you start Claude Code in, and greets you with a quick start. Run it again later to update.
+That is all: upgrade-cli is then on in every folder you start Claude Code in, and greets you with a quick start. Run it again later to update.
 
 The same command adds [Figma's own plugin](https://github.com/figma/mcp-server-guide) (its skills and its connector) if you have no Figma plugin yet; sign in with `/mcp` the first time you use it. To leave it out: `npx upgrade-cli --no-figma`.
 
@@ -24,7 +24,7 @@ claude plugin install 1up --marketplace swagter/upgrade-cli
 
 or, at Claude Code's prompt, `/plugin install 1up --marketplace swagter/upgrade-cli`. Installed this way, Figma's plugin is a second line: `claude plugin install figma@claude-plugins-official`.
 
-Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgcimperman). 1UP is an independent project: it is not made or endorsed by Anthropic.
+Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgcimperman). upgrade-cli is an independent project: it is not made or endorsed by Anthropic.
 
 ## What you get
 
@@ -38,7 +38,7 @@ Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgci
 | **Skill manager** | Every skill and where it lives, with import and merge. |
 | **Agents** | Start several agents from one pane and follow each in its own tab: what it is doing, what it answered, a field to tell it something, a button to stop it. Speak the task or attach files to it. While there are agent tabs, a button next to `?` opens the pane: a green dot while an agent works, a yellow one when a tab has news you have not looked at. |
 | **Links to places** | Claude is told to write every output folder, website, and folder it asks you to fill as a link you can click. Turn it off with the `linkRule` option. |
-| **Figma skill** | Claude knows how 1UP's `[figma1]` tags map to links, which of Figma's tools and skills to use, and how to connect Figma when it is not. |
+| **Figma skill** | Claude knows how upgrade-cli's `[figma1]` tags map to links, which of Figma's tools and skills to use, and how to connect Figma when it is not. |
 | **Agentation skill** | Claude knows what [Agentation](https://www.agentation.com/) is: how to read its feedback, its watch mode, and how to set it up when you ask. Nothing is installed into your project; it is only proposed for React web apps. |
 | **Extras** | The pixel mascot, a chime after long tasks, a friendlier question dialog. |
 

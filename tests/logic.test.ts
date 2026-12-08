@@ -666,7 +666,7 @@ test('a picture a Mac shrank is read into the grid a chip draws', () => {
 
 test('the thanks said once after installing names the author', () => {
   expect(THANKS).toBe(
-    'Thanks for installing 1UP by Jorg Cimperman (https://x.com/jorgcimperman)',
+    'Thanks for installing upgrade-cli by Jorg Cimperman (https://x.com/jorgcimperman)',
   )
 })
 

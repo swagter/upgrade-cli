@@ -1,7 +1,7 @@
 {
   "name": "upgrade-cli",
   "version": "0.3.2",
-  "description": "Upgrade CLI: one command adds 1UP to Claude Code, an 8-bit set of power-ups for the terminal. A + button with file chips and picture previews, a mic for dictation, background agents in tabs in a side pane, short tags for long links, a usage meter, color and font pickers, a skill manager, Figma and Agentation skills, a pixel mascot, a chime after long tasks and a friendlier question dialog.",
+  "description": "upgrade-cli: an 8-bit set of power-ups for Claude Code in the terminal, added with one command. A + button with file chips and picture previews, a mic for dictation, background agents in tabs in a side pane, short tags for long links, a usage meter, color and font pickers, a skill manager, Figma and Agentation skills, a pixel mascot, a chime after long tasks and a friendlier question dialog.",
   "keywords": [
     "claude-code",
     "cli",

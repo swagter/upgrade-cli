@@ -10,7 +10,9 @@ const AUTHOR = 'Jorg Cimperman'
 export const AUTHOR_LINK = 'https://x.com/jorgcimperman'
 // Said once, the first time the mod runs after it is installed: the words,
 // and the words with the link after them.
-export const THANKS_WORDS = `Thanks for installing ${NAME} by ${AUTHOR}`
+// It names what the person installed, the package, not the label inside.
+export const PACKAGE = 'upgrade-cli'
+export const THANKS_WORDS = `Thanks for installing ${PACKAGE} by ${AUTHOR}`
 export const THANKS = `${THANKS_WORDS} (${AUTHOR_LINK})`
 
 export type GuideKeys = {

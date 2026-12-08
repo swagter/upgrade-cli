@@ -141,7 +141,7 @@ test('the welcome is a row of its own, the thanks and the link apart', async $ =
   })
 
   expect(
-    await ui.find({ type: 'Text', text: /^Thanks for installing 1UP by Jorg Cimperman$/ }),
+    await ui.find({ type: 'Text', text: /^Thanks for installing upgrade-cli by Jorg Cimperman$/ }),
   ).toBeDefined()
   expect(
     await ui.find({ type: 'Text', text: /^https:\/\/x\.com\/jorgcimperman$/ }),
