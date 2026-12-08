@@ -131,7 +131,7 @@ export type UpgradePackAgents = {
   unread: string[]
   // The task field: what was spoken into it, and the files it carries.
   draft: string
-  files: { path: string; name: string; size: number }[]
+  files: { path: string; name: string; size: number; thumb?: string }[]
   // Whether the steps an agent took are shown one by one, or folded.
   isActivityOpen: boolean
   now: number
@@ -149,7 +149,24 @@ export type UpgradePackAgentsBadge = {
 export type UpgradePackAgentsTell = {
   to: string
   draft: string
-  files: { path: string; name: string; size: number }[]
+  files: { path: string; name: string; size: number; thumb?: string }[]
+}
+
+// What was written in the agents pane's fields, the newest last, and the
+// walk through it with Up and Down.
+export type UpgradePackAgentsPast = {
+  list: string[]
+  at: number
+  held: string
+}
+
+// The slash command last run from the agents pane and what it printed, and
+// the commands that fit what is being typed.
+export type UpgradePackAgentsRan = {
+  command: string
+  text: string
+  isBusy: boolean
+  hints: string[]
 }
 
 // The Wispr Flow setup guide: whose steps it shows, and its last word.
@@ -165,12 +182,14 @@ declare module 'claude-code' {
       // The Figma links pasted in this session; a link's place is its tag's number.
       links: Shaped<string[]>
       // True while the mod itself listens on the microphone.
-      listening: Shaped<boolean>
+      listening: Shaped<'' | 'starting' | 'ready'>
       menu: Shaped<UpgradePackMenu>
       setup: Shaped<UpgradePackSetup>
       agents: Shaped<UpgradePackAgents>
       agentsBadge: Shaped<UpgradePackAgentsBadge>
       agentsTell: Shaped<UpgradePackAgentsTell>
+      agentsPast: Shaped<UpgradePackAgentsPast>
+      agentsRan: Shaped<UpgradePackAgentsRan>
       prefs: Shaped<UpgradePackPrefs>
       usage: Shaped<UpgradePackUsage>
       ask: Shaped<UpgradePackAsk | null>

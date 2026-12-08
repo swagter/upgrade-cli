@@ -261,15 +261,31 @@ export async function speechStopFile($: EngineInterface): Promise<string> {
   return [temp, '1up', 'mic.stop'].join(sep)
 }
 
+// The complete rows of a file that is still being written: a last row with
+// no line end yet is left for the next reading.
+export const wholeRows = (text: string): string[] =>
+  text
+    .replace(/^\uFEFF/, '')
+    .split('\n')
+    .slice(0, -1)
+    .map(row => row.replace(/\s+/g, ' ').trim())
+    .filter(row => row !== '')
+
 // Listens on the default microphone and answers what was said, as text.
 // Windows' own recognizers do the work: the online one where the person has
 // turned online speech recognition on, else the one that runs on the
-// machine. It ends when the speaker pauses, when nothing is said for a
-// while, when the stop file appears, or after `seconds`. Undefined where
-// no recognizer could be started.
+// machine. It ends when the speaker pauses for a while, when the stop file
+// appears, or after `seconds`. Undefined where no recognizer could be
+// started.
+//
+// A recognizer takes a moment to start, and what is said before that is
+// lost: `onReady` runs once it hears. `onPart` is handed each phrase as it
+// is understood, so the words need not wait for the end.
 export async function listenForSpeech(
   $: EngineInterface,
   seconds: number,
+  onPart?: (said: string) => Promise<unknown>,
+  onReady?: () => void,
 ): Promise<Heard | undefined> {
   const { platform } = await getMachine($)
 
@@ -278,13 +294,47 @@ export async function listenForSpeech(
   }
 
   const stop = await speechStopFile($)
+  const ready = stop.replace(/mic\.stop$/, 'mic.ready')
+  const heard = stop.replace(/mic\.stop$/, 'mic.heard')
+  let isOver = false
+  let isReady = false
+  let told = 0
+
+  // Looks, while the recognizer runs, at the two files it leaves word in.
+  const follow = async (): Promise<void> => {
+    while (!isOver) {
+      await $.clock.sleep(250)
+
+      if (!isReady && (await $.fs.stat(ready).catch(() => undefined)) !== undefined) {
+        isReady = true
+        onReady?.()
+      }
+
+      const rows = wholeRows(await $.fs.read(heard).catch(() => ''))
+
+      while (!isOver && told < rows.length) {
+        const row = rows[told] ?? ''
+
+        told += 1
+        await onPart?.(row)
+      }
+    }
+  }
+
+  void follow().catch(() => undefined)
+
   const ran = await powershell(
     $,
     [
       "$ErrorActionPreference = 'Stop'",
       `$stop = ${psQuote(stop)}`,
+      `$ready = ${psQuote(ready)}`,
+      `$heard = ${psQuote(heard)}`,
       '[void](New-Item -ItemType Directory -Force (Split-Path -Parent $stop))',
-      'Remove-Item -LiteralPath $stop -Force -ErrorAction SilentlyContinue',
+      'Remove-Item -LiteralPath $stop, $ready, $heard -Force -ErrorAction SilentlyContinue',
+      // Each phrase is left in a file as it is understood; a failure to
+      // write one loses nothing, since all of it is answered at the end.
+      'function Add-Part($said) { try { Add-Content -LiteralPath $heard -Value $said -Encoding UTF8 } catch {} }',
       `$deadline = (Get-Date).AddSeconds(${Math.round(seconds)})`,
       '$parts = New-Object System.Collections.Generic.List[string]',
       "$engine = ''",
@@ -299,15 +349,19 @@ export async function listenForSpeech(
       '    $ready = $asTask.MakeGenericMethod([Windows.Media.SpeechRecognition.SpeechRecognitionCompilationResult]).Invoke($null, @($online.CompileConstraintsAsync()))',
       '    [void]$ready.Wait(15000)',
       "    $engine = 'online'",
+      "    Set-Content -LiteralPath $ready -Value 'online' -Encoding ASCII",
       '    $quiet = 0',
       '    while (-not (Test-Done)) {',
       '      $task = $asTask.MakeGenericMethod([Windows.Media.SpeechRecognition.SpeechRecognitionResult]).Invoke($null, @($online.RecognizeAsync()))',
-      '      if (-not $task.Wait(30000)) { break }',
+      // Waited for in short steps, so a press of the mic ends it at once.
+      '      while (-not $task.Wait(250)) { if (Test-Done) { break } }',
+      '      if (-not $task.IsCompleted) { break }',
       '      $said = ([string]$task.Result.Text).Trim()',
-      "      if ($said -ne '') { $parts.Add($said); $quiet = 0 } else { $quiet++; if ($parts.Count -gt 0 -or $quiet -ge 2) { break } }",
+      "      if ($said -ne '') { $parts.Add($said); Add-Part $said; $quiet = 0 } else { $quiet++; if ($parts.Count -gt 0 -or $quiet -ge 2) { break } }",
       '    }',
       '    $online.Dispose()',
-      "  } catch { if ($parts.Count -eq 0) { $engine = '' } }",
+      // Ended by the person with nothing said: no second recognizer starts.
+      "  } catch { if ($parts.Count -eq 0 -and -not (Test-Done)) { $engine = '' } }",
       '}',
       "if ($engine -eq '') {",
       '  Add-Type -AssemblyName System.Speech',
@@ -315,20 +369,23 @@ export async function listenForSpeech(
       '  $desktop.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))',
       '  $desktop.SetInputToDefaultAudioDevice()',
       "  $engine = 'desktop'",
+      "  Set-Content -LiteralPath $ready -Value 'desktop' -Encoding ASCII",
       '  $quiet = 0',
       '  while (-not (Test-Done)) {',
-      '    $result = $desktop.Recognize([TimeSpan]::FromSeconds(3))',
+      '    $result = $desktop.Recognize([TimeSpan]::FromSeconds(2))',
       "    $said = if ($null -eq $result) { '' } else { ([string]$result.Text).Trim() }",
-      "    if ($said -ne '') { $parts.Add($said); $quiet = 0 } else { $quiet++; if ($parts.Count -gt 0 -or $quiet -ge 4) { break } }",
+      "    if ($said -ne '') { $parts.Add($said); Add-Part $said; $quiet = 0 } else { $quiet++; if ($parts.Count -gt 0 -or $quiet -ge 5) { break } }",
       '  }',
       '  $desktop.Dispose()',
       '}',
-      'Remove-Item -LiteralPath $stop -Force -ErrorAction SilentlyContinue',
+      'Remove-Item -LiteralPath $stop, $ready, $heard -Force -ErrorAction SilentlyContinue',
       '$engine',
       "[Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes(($parts -join ' ')))",
     ].join('\n'),
     (seconds + 45) * 1000,
   ).catch(() => undefined)
+
+  isOver = true
 
   if (ran === undefined || ran.exitCode !== 0) {
     return undefined

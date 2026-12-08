@@ -17,6 +17,15 @@ import {
   withFiles,
 } from '../hooks/features/agents'
 import { LINK_RULE } from '../hooks/features/rules'
+import {
+  commandOf,
+  fitTables,
+  hintsFor,
+  pastAdd,
+  pastStep,
+} from '../hooks/features/agents'
+import { restOf } from '../hooks/features/mic'
+import { wholeRows } from '../hooks/lib/os'
 import { keyName, parseChord } from '../hooks/lib/format'
 import { typedCommand } from '../hooks/features/instant'
 import { placesFrom } from '../hooks/lib/os'
@@ -983,4 +992,112 @@ test('the link rule asks for links to folders, websites and folders to fill', ()
   expect(LINK_RULE).toMatch(/website/i)
   expect(LINK_RULE).toMatch(/put files or data into/)
   expect(LINK_RULE).toMatch(/never make up/i)
+})
+
+test('phrases are read as they are written, and the end places only the rest', () => {
+  // A row still being written is left for the next reading.
+  expect(wholeRows('find the slow\r\nquery in the')).toEqual(['find the slow'])
+  expect(wholeRows('\uFEFFfind the slow\nquery\n')).toEqual([
+    'find the slow',
+    'query',
+  ])
+  expect(wholeRows('')).toEqual([])
+
+  // Nothing placed while listening: all of it at the end.
+  expect(restOf('find the slow query', [])).toBe('find the slow query')
+  // Some placed: only what follows.
+  expect(restOf('find the slow query', ['find the slow'])).toBe('query')
+  expect(restOf('find the slow query', ['find the slow', 'query'])).toBe('')
+  // What was placed does not open the whole: nothing is placed twice.
+  expect(restOf('find the slow query', ['something else'])).toBe('')
+})
+
+test('Up and Down walk what was written, and come back to what was typed', () => {
+  expect(pastAdd([], '  ')).toEqual([])
+  expect(pastAdd(['a'], ' a ')).toEqual(['a'])
+  expect(pastAdd(['a'], 'b')).toEqual(['a', 'b'])
+
+  const start = { list: ['first', 'second'], at: -1, held: '' }
+
+  // Nothing newer than what is being typed.
+  expect(pastStep(start, 1, 'half')).toBeUndefined()
+
+  const one = pastStep(start, -1, 'half')
+
+  expect(one).toEqual({
+    walk: { list: ['first', 'second'], at: 1, held: 'half' },
+    text: 'second',
+  })
+
+  const two = pastStep(one?.walk ?? start, -1, 'second')
+
+  expect(two?.text).toBe('first')
+  // Nothing older: the ring goes on to the tabs.
+  expect(pastStep(two?.walk ?? start, -1, 'first')).toBeUndefined()
+  expect(pastStep(two?.walk ?? start, 1, 'first')?.text).toBe('second')
+  // Past the newest: what was being typed is back.
+  expect(pastStep(one?.walk ?? start, 1, 'second')).toEqual({
+    walk: { list: ['first', 'second'], at: -1, held: '' },
+    text: 'half',
+  })
+  expect(pastStep({ list: [], at: -1, held: '' }, -1, '')).toBeUndefined()
+})
+
+test('a line that starts with a slash is a command, a path is not', () => {
+  expect(commandOf('/model')).toEqual({ name: 'model', args: '' })
+  expect(commandOf(' /mic  switch now ')).toEqual({
+    name: 'mic',
+    args: 'switch now',
+  })
+  expect(commandOf('/tmp/log.txt is too long')).toBeUndefined()
+  expect(commandOf('find the slow query')).toBeUndefined()
+  expect(commandOf('/')).toBeUndefined()
+
+  const names = ['compact', 'config', 'model', 'recompile']
+
+  // Those that begin with it come before those that hold it.
+  expect(hintsFor('/com', names)).toEqual(['compact', 'recompile'])
+  expect(hintsFor('/', names)).toEqual(names)
+  // Past the name, or no command at all: no hints.
+  expect(hintsFor('/model opus', names)).toEqual([])
+  expect(hintsFor('compact', names)).toEqual([])
+})
+
+test('a table too wide for the pane is written out row by row', () => {
+  const table = [
+    'Where they form:',
+    '',
+    '| Setting | What happens | Examples |',
+    '|---|---|---|',
+    '| Hotspots | A plume of hot mantle rises | Hawaii, Yellowstone |',
+    '| **Ridges** | Plates pull apart | Iceland |',
+    '',
+    'After it.',
+  ].join('\n')
+
+  // Room enough: as written.
+  expect(fitTables(table, 120)).toBe(table)
+  // Too narrow: each row under its first cell, each cell beside its column.
+  expect(fitTables(table, 40)).toBe(
+    [
+      'Where they form:',
+      '',
+      '**Hotspots**',
+      '- What happens: A plume of hot mantle rises',
+      '- Examples: Hawaii, Yellowstone',
+      '',
+      '**Ridges**',
+      '- What happens: Plates pull apart',
+      '- Examples: Iceland',
+      '',
+      '',
+      'After it.',
+    ].join('\n'),
+  )
+
+  // A table in a code fence is text, and a line with a bar is no table.
+  const fenced = ['```', '| a | b |', '|---|---|', '| 1 | 2 |', '```'].join('\n')
+
+  expect(fitTables(fenced, 4)).toBe(fenced)
+  expect(fitTables('this | that\n---\nmore', 4)).toBe('this | that\n---\nmore')
 })

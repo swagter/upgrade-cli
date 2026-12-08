@@ -67,8 +67,8 @@ const links = atom({ plugin: '1up', key: 'links' } as const, [], {
 // True while the mic listens; the mic button then carries a pause mark.
 const listening = atom(
   { plugin: '1up', key: 'listening' } as const,
-  false,
-  { shape: 'listening-1' },
+  '',
+  { shape: 'listening-2' },
 )
 
 // Two upright bars with a cell between: block elements, which the terminal
@@ -958,7 +958,7 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
     const files = await read($, attachments)
     // Read while drawing, so the mic button changes as listening starts
     // and ends.
-    const isListening = await read($, listening).catch(() => false)
+    const mic = await read($, listening).catch(() => '')
     // Read while drawing, so the agents button comes, goes and changes its
     // light as the agents do.
     const agentTabs = await read($, agentsBadge).catch(() => ({
@@ -1065,9 +1065,15 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
             })}
             {control(
               'mic',
-              isListening ? 'stop listening' : 'dictate',
-              isListening ? PAUSE_FACE : micFace,
-              getAccent(),
+              // Warming up: a hollow mark, grey. Ready: the pause mark,
+              // green, and only then is what is said heard.
+              mic === 'starting'
+                ? 'mic warming up'
+                : mic === 'ready'
+                  ? 'stop listening'
+                  : 'dictate',
+              mic === 'starting' ? ' ◌ ' : mic === 'ready' ? PAUSE_FACE : micFace,
+              mic === 'starting' ? ink : mic === 'ready' ? C.green : getAccent(),
               () => {
                 void dictate($, options).catch(() => undefined)
               },

@@ -261,7 +261,7 @@ async function start(
     // Under way: this press ends it, and Wispr Flow puts the text in.
     if (wisprSince !== undefined && now - wisprSince < WISPR_LIMIT_MS) {
       wisprSince = undefined
-      await showListening($, false)
+      await showListening($, '')
 
       return (await tellWispr($, options, false))
         ? ''
@@ -275,7 +275,7 @@ async function start(
 
     if (await tellWispr($, options, true)) {
       wisprSince = now
-      await showListening($, true)
+      await showListening($, 'ready')
 
       // Nothing to say: Wispr Flow shows that it listens.
       return ''
@@ -303,15 +303,34 @@ async function start(
 // True while a listening is under way; a press of the mic then ends it.
 let isListening = false
 
-// The same, where the mic button reads it to show a pause mark meanwhile.
+// How the mic stands, where the mic buttons read it: '' at rest, `starting`
+// while a recognizer warms up (what is said then is lost), `ready` once it
+// hears.
+export type MicState = '' | 'starting' | 'ready'
+
 const listening = atom(
   { plugin: '1up', key: 'listening' } as const,
-  false,
-  { shape: 'listening-1' },
+  '',
+  { shape: 'listening-2' },
 )
 
-async function showListening($: EngineInterface, isOn: boolean): Promise<void> {
-  await update($, listening, () => isOn).catch(() => undefined)
+async function showListening(
+  $: EngineInterface,
+  state: MicState,
+): Promise<void> {
+  await update($, listening, () => state).catch(() => undefined)
+}
+
+// What of all that was heard is still to be placed, after the phrases
+// placed while listening.
+export const restOf = (all: string, placed: readonly string[]): string => {
+  const sofar = placed.join(' ').replace(/\s+/g, ' ').trim()
+
+  return sofar === ''
+    ? all
+    : all.startsWith(sofar)
+      ? all.slice(sofar.length).trim()
+      : ''
 }
 
 // What was said as it goes into the box: a blank ahead where it would
@@ -319,30 +338,40 @@ async function showListening($: EngineInterface, isOn: boolean): Promise<void> {
 export const spoken = (said: string, before: string): string =>
   before !== '' && !/\s$/.test(before) ? ` ${said}` : said
 
-// Listens and keeps what was said as text, which `put` then places. A
-// second call while it listens ends the listening. Quiet, it says only what
-// went wrong.
+// Listens and places what is said with `put`, phrase by phrase as each is
+// understood. A second call while it listens ends the listening. `onReady`
+// runs once the recognizer hears. Answers only what went wrong.
 async function listenThen(
   $: EngineInterface,
   put: (text: string) => Promise<boolean>,
   where: string,
-  isQuiet: boolean,
+  onReady: () => void,
 ): Promise<string> {
   if (isListening) {
     await $.fs.write(await speechStopFile($), 'stop').catch(() => undefined)
 
-    return isQuiet ? '' : 'Mic: stopping.'
+    return ''
   }
 
   isListening = true
-  await showListening($, true)
+  await showListening($, 'starting')
 
-  if (!isQuiet) {
-    $.ui.toast('Mic: listening. Speak; it ends when you pause, or press the mic again.')
-  }
+  const placed: string[] = []
 
   try {
-    const heard = await listenForSpeech($, 60)
+    const heard = await listenForSpeech(
+      $,
+      60,
+      async said => {
+        if (await put(said)) {
+          placed.push(said)
+        }
+      },
+      () => {
+        void showListening($, 'ready')
+        onReady()
+      },
+    )
 
     if (heard === undefined) {
       return (await pressHotkey($, 'win+h'))
@@ -354,18 +383,17 @@ async function listenThen(
       return 'Mic: heard nothing.'
     }
 
-    const words = heard.text.split(' ').length
+    // What the phrases placed so far do not cover: all of it where none was.
+    const rest = restOf(heard.text, placed)
 
-    if (!(await put(heard.text))) {
-      return `Mic: heard "${heard.text}" but ${where} could not take it.`
+    if (rest !== '' && !(await put(rest))) {
+      return `Mic: heard "${rest}" but ${where} could not take it.`
     }
 
-    return isQuiet
-      ? ''
-      : `Mic: added ${words} word${words === 1 ? '' : 's'} to ${where}.`
+    return ''
   } finally {
     isListening = false
-    await showListening($, false)
+    await showListening($, '')
   }
 }
 
@@ -383,7 +411,9 @@ async function listenAndFill($: EngineInterface): Promise<string> {
       return filled.isFilled
     },
     'the prompt',
-    false,
+    () => {
+      $.ui.toast('Mic ready: speak. It ends when you pause, or press the mic again.')
+    },
   )
 }
 
@@ -397,6 +427,8 @@ export async function dictateInto(
   options: PluginOptions,
   focus: () => Promise<void>,
   put: (text: string) => Promise<boolean>,
+  // Told how a mic that listens by itself stands: warming up, then ready.
+  onStage: (stage: 'starting' | 'ready') => void,
 ): Promise<string> {
   const stored = await $.store.get(STORE_KEY).catch(() => undefined)
   const { platform } = await getMachine($)
@@ -410,7 +442,11 @@ export async function dictateInto(
   }
 
   if (platform === 'windows') {
-    return listenThen($, put, 'the task', true)
+    if (!isListening) {
+      onStage('starting')
+    }
+
+    return listenThen($, put, 'the field', () => onStage('ready'))
   }
 
   if (platform === 'mac') {
@@ -538,7 +574,7 @@ export async function startMic($: EngineInterface): Promise<void> {
 
   // No listening outlives a reload of the mod, so the mark is put back.
   wisprSince = undefined
-  await showListening($, false)
+  await showListening($, '')
 }
 
 // /mic, run by the command or by Enter on it while a turn is under way.

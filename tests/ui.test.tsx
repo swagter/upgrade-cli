@@ -265,11 +265,11 @@ test('a picture shows as a preview with a cross to take it off', async ($, on) =
   await ui.unmount()
 })
 
-test('while the mic listens its button carries a pause mark', async ($, on) => {
-  let isOn = false
+test('the mic button shows warming up, then ready with a pause mark', async ($, on) => {
+  let mic = ''
 
   on('state.get', { plugin: '1up', key: 'listening' }, () => ({
-    value: { value: { shape: 'listening-1', value: isOn }, version: 1 },
+    value: { value: { shape: 'listening-2', value: mic }, version: 1 },
   }))
 
   const idle = await $.ui.mount({
@@ -281,7 +281,20 @@ test('while the mic listens its button carries a pause mark', async ($, on) => {
   expect(await idle.find({ type: 'Text', text: /\u2590 \u258c/ })).toBeUndefined()
   await idle.unmount()
 
-  isOn = true
+  // Warming up: a hollow mark, and no pause mark yet, since nothing that is
+  // said now is heard.
+  mic = 'starting'
+
+  const warming = await $.ui.mount({
+    ...BAND,
+    viewport: { columns: 120, rows: 40, isFullscreen: true },
+  })
+
+  expect(await warming.find({ type: 'Text', text: /\u25cc/ })).toBeDefined()
+  expect(await warming.find({ type: 'Text', text: /\u2590 \u258c/ })).toBeUndefined()
+  await warming.unmount()
+
+  mic = 'ready'
 
   const busy = await $.ui.mount({
     ...BAND,
@@ -588,6 +601,86 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   // No tabs: no button.
   expect(await band.find({ key: 'agents' })).toBeUndefined()
   await band.unmount()
+  await pane.unmount()
+})
+
+test('a field of the agents pane runs a slash command and walks what was written', async ($, on) => {
+  const asked: string[] = []
+
+  on('agent.list', () => ({ value: [] }))
+  on('command.run', { command: 'status' }, (_$, e) => {
+    asked.push(`${e.command} ${e.args}`.trim())
+
+    return { text: 'All **good**' }
+  })
+
+  const pane = await $.ui.mount(AGENTS)
+
+  await pane.input({ key: 'task', text: '/status now' })
+  expect(asked).toEqual(['status now'])
+  // What it printed shows in the pane, drawn as an answer is.
+  expect((await pane.find({ type: 'Markdown' }))?.props['text']).toBe(
+    'All **good**',
+  )
+
+  // The stop before the field is Up: the line written before is back.
+  await pane.press({ key: 'task:older' })
+  expect((await pane.find({ key: 'task' }))?.props['value']).toBe('/status now')
+  // The stop after it is Down: back to what was being typed, nothing.
+  await pane.press({ key: 'task:newer' })
+  expect((await pane.find({ key: 'task' }))?.props['value']).toBe('')
+
+  await pane.press({ key: 'ran:close' })
+  expect(await pane.find({ type: 'Markdown' })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('a picture a task carries shows as a preview in the agents pane', async ($, on) => {
+  on('agent.list', () => ({ value: [] }))
+  on('state.get', { plugin: '1up', key: 'agents' }, () => ({
+    value: {
+      value: {
+        shape: 'agents-5',
+        value: {
+          tab: 'new',
+          list: [],
+          feed: [],
+          answer: '',
+          kinds: ['general-purpose'],
+          kind: 'general-purpose',
+          model: '',
+          effort: '',
+          held: '',
+          efforts: {},
+          tasks: {},
+          cleared: [],
+          unread: [],
+          draft: '',
+          files: [
+            {
+              path: '/work/shot.png',
+              name: 'shot.png',
+              size: 2048,
+              thumb: 'a0b0c0'.repeat(144),
+            },
+            { path: '/work/notes.txt', name: 'notes.txt', size: 120 },
+          ],
+          isActivityOpen: false,
+          now: 0,
+          note: '',
+        },
+      },
+      version: 1,
+    },
+  }))
+
+  const pane = await $.ui.mount(AGENTS)
+
+  // The picture is drawn, with a cross to take it off; the text file is a chip.
+  expect(await pane.find({ key: 'preview:file:/work/shot.png' })).toBeDefined()
+  expect(await pane.find({ key: 'file:/work/shot.png' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /▪ shot\.png/ })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: /▪ notes\.txt/ })).toBeDefined()
   await pane.unmount()
 })
 

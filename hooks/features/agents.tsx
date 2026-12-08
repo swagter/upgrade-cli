@@ -13,8 +13,10 @@ import {
   getButtonInk,
   getButtonTint,
   getTint,
+  hasFineGlyphs,
 } from '../lib/look'
-import { getPlaces, pickFiles } from '../lib/os'
+import { getPlaces, pickFiles, pixelGrid } from '../lib/os'
+import { isPicture, THUMB_SIDE, thumbRows } from '../lib/thumb'
 import { NAME } from './guide'
 import { dictateInto, spoken } from './mic'
 
@@ -95,8 +97,8 @@ const badge = atom(
 // True while the mic listens: the mic button beside the task shows it.
 const listening = atom(
   { plugin: '1up', key: 'listening' } as const,
-  false,
-  { shape: 'listening-1' },
+  '',
+  { shape: 'listening-2' },
 )
 
 // What the "Tell it" field of an agent's tab holds: the agent it is for, the
@@ -110,6 +112,194 @@ const tell = atom(
   },
   { shape: 'tell-1' },
 )
+
+// What was written in the pane's fields, the newest last, and the walk
+// through it: `at` is the entry shown (-1: none), `held` what was being
+// typed when the walk began.
+const past = atom(
+  { plugin: '1up', key: 'agentsPast' } as const,
+  { list: [], at: -1, held: '' },
+  { shape: 'past-1' },
+)
+
+// The slash command last run from the pane and what it printed, and the
+// commands that fit what is being typed.
+const ran = atom(
+  { plugin: '1up', key: 'agentsRan' } as const,
+  { command: '', text: '', isBusy: false, hints: [] },
+  { shape: 'ran-1' },
+)
+
+// A file a task or a message carries along; a picture has a preview.
+type Carried = { path: string; name: string; size: number; thumb?: string }
+
+export type Past = { list: string[]; at: number; held: string }
+
+const PAST_MOST = 50
+const HINTS_MOST = 6
+
+// What was written joins the end, unless it repeats the entry before it.
+export const pastAdd = (list: readonly string[], text: string): string[] => {
+  const entry = text.trim()
+
+  return entry === '' || list.at(-1) === entry
+    ? [...list]
+    : [...list, entry].slice(-PAST_MOST)
+}
+
+// One step through what was written: -1 to the entry before, 1 to the one
+// after, and past the newest back to what was being typed. Undefined where
+// there is nothing further that way.
+export const pastStep = (
+  walk: Past,
+  step: -1 | 1,
+  typed: string,
+): { walk: Past; text: string } | undefined => {
+  if (step < 0) {
+    const at = walk.at === -1 ? walk.list.length - 1 : walk.at - 1
+
+    return at < 0
+      ? undefined
+      : {
+          walk: { ...walk, at, held: walk.at === -1 ? typed : walk.held },
+          text: walk.list[at] ?? '',
+        }
+  }
+
+  if (walk.at === -1) {
+    return undefined
+  }
+
+  const at = walk.at + 1
+
+  return at >= walk.list.length
+    ? { walk: { ...walk, at: -1, held: '' }, text: walk.held }
+    : { walk: { ...walk, at }, text: walk.list[at] ?? '' }
+}
+
+// A line that is a slash command: its name and what follows. A path
+// (`/tmp/x is broken`) is not one.
+export const commandOf = (
+  typed: string,
+): { name: string; args: string } | undefined => {
+  const found = /^\/([^\s/]+)(?:\s+([\s\S]*))?$/.exec(typed.trim())
+
+  return found === null
+    ? undefined
+    : { name: found[1] ?? '', args: (found[2] ?? '').trim() }
+}
+
+// The commands that fit a name still being typed: those that begin with
+// it, then those that hold it.
+export const hintsFor = (
+  typed: string,
+  names: readonly string[],
+): string[] => {
+  const found = /^\/(\S*)$/.exec(typed)
+
+  if (found === null) {
+    return []
+  }
+
+  const start = (found[1] ?? '').toLowerCase()
+  const first = names.filter(name => name.toLowerCase().startsWith(start))
+  const rest = names.filter(
+    name => !first.includes(name) && name.toLowerCase().includes(start),
+  )
+
+  return [...first, ...rest].slice(0, HINTS_MOST)
+}
+
+// How wide a cell of a table is on screen, near enough: its marks left out.
+const cellWidth = (cell: string): number =>
+  [...cell.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`_~]/g, '')]
+    .length
+
+const cellsOf = (row: string): string[] =>
+  row
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split(/(?<!\\)\|/)
+    .map(cell => cell.trim())
+
+const isRule = (row: string): boolean =>
+  /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(row)
+
+// A table is drawn as wide as its cells ask, and what is wider than the
+// pane is cut off at its edge. One that would not fit in `width` cells is
+// written out row by row instead: the first cell as a heading, each other
+// cell under it beside its column's name. Tables that fit, and anything in
+// a code fence, are left as written.
+export const fitTables = (text: string, width: number): string => {
+  const rows = text.split('\n')
+  const out: string[] = []
+  let isFenced = false
+
+  for (let at = 0; at < rows.length; at += 1) {
+    const row = rows[at] ?? ''
+
+    if (/^\s*(```|~~~)/.test(row)) {
+      isFenced = !isFenced
+    }
+
+    const head = cellsOf(row)
+
+    if (
+      isFenced ||
+      !row.includes('|') ||
+      head.length < 2 ||
+      !isRule(rows[at + 1] ?? '') ||
+      cellsOf(rows[at + 1] ?? '').length !== head.length
+    ) {
+      out.push(row)
+      continue
+    }
+
+    let end = at + 2
+
+    while (end < rows.length && (rows[end] ?? '').includes('|')) {
+      end += 1
+    }
+
+    const body = rows.slice(at + 2, end).map(cellsOf)
+    const drawn = head.reduce(
+      (sum, name, column) =>
+        sum +
+        3 +
+        Math.max(
+          cellWidth(name),
+          ...body.map(cells => cellWidth(cells[column] ?? '')),
+        ),
+      1,
+    )
+
+    if (drawn <= width) {
+      out.push(...rows.slice(at, end))
+    } else {
+      for (const cells of body) {
+        const first = (cells[0] ?? '').replace(/\*\*/g, '')
+
+        if (first !== '') {
+          out.push(`**${first}**`)
+        }
+
+        head.slice(1).forEach((name, column) => {
+          const value = cells[column + 1] ?? ''
+
+          if (value !== '') {
+            out.push(`- ${name}: ${value}`)
+          }
+        })
+        out.push('')
+      }
+    }
+
+    at = end - 1
+  }
+
+  return out.join('\n')
+}
 
 // The kinds Claude Code ships, in a word or two.
 const KIND_SHORT: Record<string, string> = {
@@ -296,6 +486,14 @@ let taskText = ''
 // The same for the field that tells an agent something.
 let tellText = ''
 let tellFor = ''
+// The element of the pane the focus ring was last put on.
+let lastFocus = ''
+// When a move of the ring was last taken as a step through what was written.
+let steppedAt = 0
+// The slash commands there are, and when they were listed.
+let commands: string[] = []
+let commandsAt = 0
+let hasHints = false
 // A reload empties the maps above: the tabs kept in the state fill them again.
 let isSeeded = false
 
@@ -640,10 +838,19 @@ async function speakTask(
     options,
     () => focusTask($),
     heard => putTask($, heard),
+    stage => micStage($, stage),
   ).catch(() => 'The mic could not be started.')
 
   // Only what went wrong is said.
   await say($, said)
+}
+
+// How the mic stands, in the pane's last row, while it listens by itself.
+function micStage($: EngineInterface, stage: 'starting' | 'ready'): void {
+  void say(
+    $,
+    stage === 'starting' ? 'mic warming up: wait…' : 'mic ready: speak',
+  ).catch(() => undefined)
 }
 
 // The file picker beside the task field: what is chosen goes with the task.
@@ -660,6 +867,34 @@ async function attachToTask($: EngineInterface): Promise<void> {
     note: skipped.length === 0 ? '' : `Left out: ${skipped.join(', ')}.`,
   }))
   await focusTask($)
+  void previewFiles($, added, '').catch(() => undefined)
+}
+
+// Gives each picture just attached its preview, one at a time: to the task
+// (`id` empty) or to the message for one agent.
+async function previewFiles(
+  $: EngineInterface,
+  files: readonly { path: string; name: string }[],
+  id: string,
+): Promise<void> {
+  for (const file of files.filter(one => isPicture(one.name))) {
+    const thumb = await pixelGrid($, file.path, THUMB_SIDE).catch(() => null)
+
+    if (thumb === null) {
+      continue
+    }
+
+    const withThumb = (list: readonly Carried[]): Carried[] =>
+      list.map(one => (one.path === file.path ? { ...one, thumb } : one))
+
+    if (id === '') {
+      await update($, agents, now => ({ ...now, files: withThumb(now.files) }))
+    } else {
+      await update($, tell, now =>
+        now.to === id ? { ...now, files: withThumb(now.files) } : now,
+      )
+    }
+  }
 }
 
 // The files chosen in the picker that may go along, beside the ones already
@@ -730,6 +965,7 @@ async function speakTell(
     options,
     () => focusTell($),
     heard => putTell($, id, heard),
+    stage => micStage($, stage),
   ).catch(() => 'The mic could not be started.')
 
   await say($, said)
@@ -751,6 +987,163 @@ async function attachToTell($: EngineInterface, id: string): Promise<void> {
   }))
   await say($, skipped.length === 0 ? '' : `Left out: ${skipped.join(', ')}.`)
   await focusTell($)
+  void previewFiles($, added, id).catch(() => undefined)
+}
+
+// Puts a text in the field of the tab shown, in place of what it holds. A
+// field keeps what the person typed until it is drawn with another text,
+// so one that must land though it is the text last drawn (`isForced`) is
+// told apart from it by a blank at its end.
+async function setField(
+  $: EngineInterface,
+  text: string,
+  isForced = false,
+  shouldFocus = true,
+): Promise<void> {
+  const state = await read($, agents)
+  const other = (drawn: string): string =>
+    isForced && drawn === text
+      ? text.endsWith(' ')
+        ? text.trimEnd()
+        : `${text} `
+      : text
+
+  if (state.tab === NEW) {
+    const next = other(state.draft)
+
+    taskText = next
+    await update($, agents, now => ({ ...now, draft: next }))
+  } else {
+    const id = state.tab
+    const held = await read($, tell)
+    const next = other(held.to === id ? held.draft : '')
+
+    tellText = next
+    tellFor = id
+    await update($, tell, now => ({
+      to: id,
+      draft: next,
+      files: now.to === id ? now.files : [],
+    }))
+  }
+
+  if (shouldFocus) {
+    await (state.tab === NEW ? focusTask($) : focusTell($))
+  }
+}
+
+// One step through what was written in the pane's fields. False where
+// there is nothing further that way.
+async function stepPast(
+  $: EngineInterface,
+  step: -1 | 1,
+  shouldFocus: boolean,
+): Promise<boolean> {
+  const state = await read($, agents)
+  const typed =
+    state.tab === NEW ? taskText : tellFor === state.tab ? tellText : ''
+  const stepped = pastStep(await read($, past), step, typed)
+
+  if (stepped === undefined) {
+    return false
+  }
+
+  await update($, past, () => stepped.walk)
+  await setField($, stepped.text, false, shouldFocus)
+
+  return true
+}
+
+// The colors a command printed for a terminal are left out of the pane.
+const plain = (text: string): string =>
+  text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '')
+
+// Runs a slash command typed in a field of the pane, as if it were typed
+// at the prompt, and shows what it printed in the pane. Claude Code runs a
+// command a mod asks for once the session is idle.
+async function runCommand($: EngineInterface, typed: string): Promise<void> {
+  const asked = commandOf(typed)
+
+  if (asked === undefined) {
+    return
+  }
+
+  const command = typed.trim()
+
+  await update($, ran, now => ({ ...now, command, text: '', isBusy: true }))
+  await setField($, '')
+  await showEnd($)
+
+  const printed = await $.command
+    .run({ command: asked.name, args: asked.args })
+    .then(
+      result => plain(result.text ?? ''),
+      (error: unknown) =>
+        `Not run: ${error instanceof Error ? error.message : 'the command could not be run'}`,
+    )
+
+  await update($, ran, now =>
+    now.command === command ? { ...now, text: printed, isBusy: false } : now,
+  )
+  await showEnd($)
+}
+
+// The commands that fit what is being typed, under the field.
+async function showHints($: EngineInterface, typed: string): Promise<void> {
+  if (commands.length === 0 || Date.now() - commandsAt > 60_000) {
+    commands = await $.command.list().then(
+      all => all.map(one => one.name),
+      () => commands,
+    )
+    commandsAt = Date.now()
+  }
+
+  const hints = hintsFor(typed, commands)
+
+  hasHints = hints.length > 0
+  await update($, ran, now =>
+    now.hints.join('\n') === hints.join('\n') ? now : { ...now, hints },
+  )
+}
+
+// Heard on every change of a field: only a command's name being typed, or
+// hints to take away, make it look.
+function typedInto($: EngineInterface, typed: string): void {
+  if (hasHints || (typed.startsWith('/') && !/\s/.test(typed))) {
+    void showHints($, typed).catch(() => undefined)
+  }
+}
+
+async function useHint($: EngineInterface, name: string): Promise<void> {
+  hasHints = false
+  await update($, ran, now => ({ ...now, hints: [] }))
+  await setField($, `/${name} `, true)
+}
+
+// Enter in a field of the pane: a slash command is run; anything else is a
+// task for a new agent (`id` empty) or a message to the agent shown.
+async function submit(
+  $: EngineInterface,
+  id: string,
+  typed: string,
+): Promise<void> {
+  hasHints = false
+  await update($, past, now => ({
+    list: pastAdd(now.list, typed),
+    at: -1,
+    held: '',
+  }))
+  await update($, ran, now =>
+    now.hints.length === 0 ? now : { ...now, hints: [] },
+  )
+
+  if (commandOf(typed) !== undefined) {
+    await runCommand($, typed)
+
+    return
+  }
+
+  await (id === '' ? startAgent($, typed) : tellAgent($, id, typed))
 }
 
 // Starts an agent on a task, in the background, and shows its tab.
@@ -837,10 +1230,7 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
       id === undefined || effort === undefined
         ? now.efforts
         : { ...now.efforts, [id]: effort },
-    note:
-      id === undefined
-        ? 'Started. Its tab appears once the engine lists it.'
-        : 'Started. It works in the background; this tab shows what it does.',
+    note: id === undefined ? 'Started; its tab appears shortly.' : '',
   }))
   await refresh($)
   await focusKeys($)
@@ -1164,6 +1554,51 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
     )
   }
 
+  // Up in a field walks back through what was written in the pane, Down
+  // forward, as at the main prompt. A pane hears no keys of its own while it
+  // covers the window, so the field has a stop at each side: Up moves the
+  // ring to the one before the field and Down to the one after, and that
+  // move is taken here as the step, the ring staying in the field. With
+  // nothing further that way the ring goes on: up to the tabs, down to the +.
+  on(
+    'ui.focus',
+    { component: 'Pane', requestId: PANE },
+    async ($, e, next) => {
+      const to = e.element ?? ''
+      const from = lastFocus
+      const land = async (element: string) => {
+        const moved = await next(element === to ? e : { ...e, element })
+
+        if (!('deny' in moved)) {
+          lastFocus = element
+        }
+
+        return moved
+      }
+      const stop = /^(task|tell):(older|newer)$/.exec(to)
+
+      if (e.origin.kind !== 'person' || stop === null) {
+        return land(to)
+      }
+
+      const field = stop[1] ?? 'task'
+      const step = stop[2] === 'older' ? -1 : 1
+
+      // Reached from its far side: on the way to the field.
+      if (from !== field && from !== '') {
+        return land(field)
+      }
+
+      if (await stepPast($, step, false).catch(() => false)) {
+        steppedAt = Date.now()
+
+        return {}
+      }
+
+      return land(step < 0 ? KEYS : `${field}:attach`)
+    },
+  )
+
   const micSymbol = textOption(options, 'micSymbol', '●')
   // An emoji takes two cells, so it gets one blank less after it.
   const micFace = [...micSymbol].some(
@@ -1177,11 +1612,22 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
     // The strip that hears the keys is the terminal's.
     const terminal = e.surface === 'terminal' ? $.ui.resolve(e) : undefined
     const state = await read($, agents)
-    const isListening = await read($, listening).catch(() => false)
+    const mic = await read($, listening).catch(() => '')
     const told = await read($, tell).catch(() => ({
       to: '',
       draft: '',
       files: [] as { path: string; name: string; size: number }[],
+    }))
+    const walk = await read($, past).catch(() => ({
+      list: [] as string[],
+      at: -1,
+      held: '',
+    }))
+    const done = await read($, ran).catch(() => ({
+      command: '',
+      text: '',
+      isBusy: false,
+      hints: [] as string[],
     }))
     const accent = getAccent()
     const tint = getTint()
@@ -1259,52 +1705,174 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
     // drawn from its far end, so the buttons stand on the left while the
     // element before the field is whatever is above: Up from the field goes
     // there, not through the buttons.
-    const fieldWidth = Math.max(20, e.props.bodyColumns - 2 - 10 - 2)
+    //
+    // At each side of the field is a stop one cell wide, the ones a `ui.focus`
+    // hook takes as Up and Down through what was written: the one before it
+    // shows an arrow while there is something earlier, the one after it
+    // while a walk is under way. A press on either is the same step.
+    const fieldWidth = Math.max(20, e.props.bodyColumns - 2 - 10 - 1 - 2)
+    // A stroke above the field's row and one below, as the main prompt has:
+    // as wide as that row is.
+    const stroke = '─'.repeat(10 + 1 + fieldWidth + 2)
+    const stepper = (key: string, face: string, step: -1 | 1) => (
+      <Button
+        key={key}
+        plain
+        label={step < 0 ? 'earlier message' : 'later message'}
+        onPress={press(async () => {
+          // A click moves the ring first, and that move was the step.
+          if (Date.now() - steppedAt > 400) {
+            await stepPast($, step, true)
+          }
+        })}
+      >
+        <Text dimColor>{face}</Text>
+      </Button>
+    )
     const withButtons = (
       prefix: string,
       onAttach: () => void,
       onMic: () => void,
       field: RenderChildren,
     ) => (
-      <Box flexDirection="row-reverse" justifyContent="flex-end" columnGap={1}>
-        <Box width={fieldWidth} flexShrink={1}>
-          {field}
+      <Box flexDirection="column">
+      <Text dimColor>{stroke}</Text>
+      <Box flexDirection="row-reverse" justifyContent="flex-end">
+        {stepper(
+          `${prefix}:older`,
+          walk.list.length > 0 && walk.at !== 0 ? ' ↑' : '  ',
+          -1,
+        )}
+        <Box width={fieldWidth} flexShrink={1} flexDirection="row">
+          <Text dimColor>{'> '}</Text>
+          <Box width={fieldWidth - 2} flexShrink={1}>
+            {field}
+          </Box>
         </Box>
+        {stepper(`${prefix}:newer`, walk.at === -1 ? ' ' : '↓', 1)}
         <Box flexDirection="row" flexShrink={0}>
           {control(`${prefix}:attach`, 'attach files', ' + ', getButtonInk(), onAttach)}
           {control(
             `${prefix}:mic`,
-            isListening ? 'stop listening' : 'dictate',
-            isListening ? PAUSE_FACE : micFace,
-            accent,
+            // Warming up: a hollow mark, grey. Ready: the pause mark, green.
+            mic === 'starting'
+              ? 'mic warming up'
+              : mic === 'ready'
+                ? 'stop listening'
+                : 'dictate',
+            mic === 'starting' ? ' ◌ ' : mic === 'ready' ? PAUSE_FACE : micFace,
+            mic === 'starting'
+              ? getButtonInk()
+              : mic === 'ready'
+                ? C.green
+                : accent,
             onMic,
           )}
         </Box>
       </Box>
+      <Text dimColor>{stroke}</Text>
+      </Box>
     )
+    // The files a field carries. A picture is its preview, as by the main
+    // prompt: a cross shows in its corner while the pointer is over it, and
+    // its name after the last file. Any other file is a chip.
+    const isFine = hasFineGlyphs()
     const fileChips = (
       prefix: string,
-      files: readonly { path: string; name: string; size: number }[],
+      files: readonly Carried[],
       onDrop: (path: string) => void,
     ) =>
       files.length > 0 && (
         <Box flexDirection="row" columnGap={1} flexWrap="wrap">
-          {files.map(file => (
+          {files.map((file, at) =>
+            file.thumb === undefined ? (
+              <Button
+                key={`${prefix}:${file.path}`}
+                plain
+                onPress={() => onDrop(file.path)}
+              >
+                <Text color={C.blue} backgroundColor={tint}>
+                  {` ▪ ${file.name} `}
+                </Text>
+                <Text dimColor backgroundColor={tint}>
+                  {`${fileSize(file.size)} ✕ `}
+                </Text>
+              </Button>
+            ) : (
+              <Box
+                key={`preview:${prefix}:${file.path}`}
+                flexDirection="column"
+                hover={{ scope: `${prefix}-picture-${at}` }}
+              >
+                {thumbRows(file.thumb, isFine).map(cells => (
+                  <Box flexDirection="row">
+                    {cells.map(cell => (
+                      <Text
+                        color={cell.color}
+                        backgroundColor={cell.backgroundColor}
+                      >
+                        {cell.glyph}
+                      </Text>
+                    ))}
+                  </Box>
+                ))}
+                <Box
+                  position="absolute"
+                  top={0}
+                  right={0}
+                  display="none"
+                  hover={{ display: 'flex' }}
+                >
+                  <Button
+                    key={`${prefix}:${file.path}`}
+                    plain
+                    label={`remove ${file.name}`}
+                    onPress={() => onDrop(file.path)}
+                  >
+                    <Text color="#FFFFFF" backgroundColor="#141413">
+                      ✕
+                    </Text>
+                  </Button>
+                </Box>
+              </Box>
+            ),
+          )}
+          {files.map((file, at) =>
+            file.thumb === undefined ? null : (
+              <Box
+                display="none"
+                hover={{ scope: `${prefix}-picture-${at}`, display: 'flex' }}
+              >
+                <Text color={C.blue}>{file.name}</Text>
+                <Text dimColor>{` ${fileSize(file.size)}`}</Text>
+              </Box>
+            ),
+          )}
+        </Box>
+      )
+
+    // The commands that fit a name being typed after a slash: a press puts
+    // one in the field.
+    const hintRow = () =>
+      done.hints.length > 0 && (
+        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+          {done.hints.map(name => (
             <Button
-              key={`${prefix}:${file.path}`}
+              key={`hint:${name}`}
               plain
-              onPress={() => onDrop(file.path)}
+              onPress={press(() => useHint($, name))}
             >
-              <Text color={C.blue} backgroundColor={tint}>
-                {` ▪ ${file.name} `}
-              </Text>
               <Text dimColor backgroundColor={tint}>
-                {`${fileSize(file.size)} ✕ `}
+                {` /${name} `}
               </Text>
             </Button>
           ))}
         </Box>
       )
+
+    // What went wrong, said at the end of the row under the field.
+    const noteText = () =>
+      state.note !== '' && <Text color={accent}>{state.note}</Text>
 
     // One setting of the next agent, in the row under the task field: its
     // name in grey, what it is set to in color. A press moves it on.
@@ -1430,29 +1998,29 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             ),
             '',
           )}
-        {isListening && <Text dimColor>listening…</Text>}
         {fileChips('file', state.files, path => {
           void update($, agents, now => ({
             ...now,
             files: now.files.filter(one => one.path !== path),
           })).catch(() => undefined)
         })}
+        {hintRow()}
         {withButtons(
           'task',
           press(() => attachToTask($)),
           press(() => speakTask($, options)),
           <Input
             key="task"
-            label="Task:"
             placeholder="what the agent should do, then Enter"
             value={state.draft}
             submitLabel="start"
             autoFocus
             onInput={typed => {
               taskText = typed
+              typedInto($, typed)
             }}
             onSubmit={typed => {
-              void startAgent($, typed).catch(() => undefined)
+              void submit($, '', typed).catch(() => undefined)
             }}
           />,
         )}
@@ -1493,6 +2061,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
               })),
             ),
           )}
+          {noteText()}
         </Box>
       </Box>
     )
@@ -1547,7 +2116,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
               <Box flexDirection="row" marginTop={1}>
                 <Text color={accent}>{'● '}</Text>
                 <Box width={proseWidth} flexShrink={1} flexDirection="column">
-                  <Markdown text={piece.text} />
+                  <Markdown text={fitTables(piece.text, proseWidth)} />
                 </Box>
               </Box>
             )
@@ -1588,6 +2157,39 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
       </Box>
     )
 
+    // The slash command last run from the pane and what it printed, at the
+    // end of what scrolls. A press on its row takes it away.
+    const ranBlock = () =>
+      done.command !== '' && (
+        <Box flexDirection="column" marginTop={1}>
+          <Button
+            key="ran:close"
+            plain
+            label="hide what the command printed"
+            onPress={press(() =>
+              update($, ran, now => ({
+                ...now,
+                command: '',
+                text: '',
+                isBusy: false,
+              })),
+            )}
+          >
+            <Text backgroundColor={tint}>{` > ${done.command} `}</Text>
+            <Text dimColor>{' ✕'}</Text>
+          </Button>
+          {done.isBusy ? (
+            <Text dimColor>running…</Text>
+          ) : (
+            done.text.trim() !== '' && (
+              <Box width={proseWidth} flexShrink={1} flexDirection="column">
+                <Markdown text={fitTables(done.text, proseWidth)} />
+              </Box>
+            )
+          )}
+        </Box>
+      )
+
     // The part that stays at the bottom: how it stands (the line that moves
     // while it works, as the main chat has one above its prompt), the field
     // to write to it, and what can be done with it.
@@ -1625,33 +2227,33 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             </Text>
           </Box>
         )}
-        {isListening && <Text dimColor>listening…</Text>}
         {fileChips('tellfile', told.to === row.id ? told.files : [], path => {
           void update($, tell, now => ({
             ...now,
             files: now.files.filter(one => one.path !== path),
           })).catch(() => undefined)
         })}
+        {hintRow()}
         {withButtons(
           'tell',
           press(() => attachToTell($, row.id)),
           press(() => speakTell($, options, row.id)),
           <Input
             key="tell"
-            label=">"
             placeholder="write to this agent, then Enter"
             value={told.to === row.id ? told.draft : ''}
             submitLabel="send"
             onInput={typed => {
               tellText = typed
               tellFor = row.id
+              typedInto($, typed)
             }}
             onSubmit={typed => {
-              void tellAgent($, row.id, typed).catch(() => undefined)
+              void submit($, row.id, typed).catch(() => undefined)
             }}
           />,
         )}
-        <Box flexDirection="row" columnGap={2} flexWrap="wrap">
+        <Box flexDirection="row" columnGap={2} flexWrap="wrap" marginTop={1}>
           {(isActive(row.status) || row.status === 'idle') &&
             action('stop', 'Stop it', press(() => stopAgent($, row.id)))}
           {state.answer.trim() !== '' &&
@@ -1671,6 +2273,7 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
             )}
           {hasEnded &&
             action('clear', 'Close finished tabs', press(() => clearEnded($)))}
+          {noteText()}
         </Box>
       </Box>
     )
@@ -1715,10 +2318,11 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
         {shown !== undefined && watchingHead(shown)}
         <Box overflowY="scroll" flexDirection="column">
           {shown === undefined ? startingBody() : watchingBody()}
+          {ranBlock()}
         </Box>
         <Box flexDirection="column" marginTop={1}>
           {shown === undefined ? startingFoot() : watchingFoot(shown)}
-          <Text color={accent}>{state.note === '' ? ' ' : state.note}</Text>
+          <Text> </Text>
         </Box>
       </Box>
     )

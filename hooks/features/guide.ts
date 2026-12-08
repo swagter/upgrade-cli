@@ -132,6 +132,8 @@ export const guideSections = (keys: GuideKeys): Section[] => [
       ['in a tab', 'its conversation, how it stands, a field to write to it; steps fold on a press'],
       ['first tab', 'type a task, Enter starts it; kind, model and effort are the row under it'],
       ['+ and mic', 'beside each field: give the agent files to read, or speak to it'],
+      ['↑ and ↓ in a field', 'earlier things you wrote in the pane'],
+      ['/ in a field', 'runs that Claude Code command; what it prints shows in the pane'],
       ['button by ?', 'opens the pane while there are tabs: green at work, yellow has news'],
     ],
   },

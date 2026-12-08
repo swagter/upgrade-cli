@@ -61,6 +61,8 @@ Every one of these runs at once, also while Claude is working: press Enter on th
 
 After you press Stop, Claude Code starts nothing a mod asks for until you send a message. An agent started in that moment is held in the agents pane and starts with your next message.
 
+In a field of the agents pane, `↑` and `↓` walk through what you wrote there earlier, as at the main prompt. A line that starts with `/` runs that Claude Code command: the pane suggests names as you type one, and shows what the command printed. Claude Code runs a command a mod asks for once it is idle, so one typed while Claude works waits for that. A picture attached to a task or a message shows as a preview.
+
 ## Shortcuts
 
 | Key | What it does |
@@ -97,6 +99,7 @@ Three services. The mic uses Claude Code voice unless you choose another with `/
 - **Claude Code voice** (the default). Claude Code's own `/voice`: the mic turns voice mode on if it is off, and you hold Space to talk. Where this Claude Code has no `/voice`, System is used.
 - **System.** On Windows the mod listens with Windows' own speech recognition and puts the text in the input. While it listens the button shows a pause mark; press it to stop and keep what was heard. It also stops when you pause, or after 60 seconds. Windows uses its online recognizer when "Online speech recognition" is on in Settings → Privacy & security → Speech, and the offline one otherwise.
 - **Wispr Flow.** Starts Wispr Flow if it is not running, reads the shortcut set in Wispr Flow's own settings and presses it for you: a double tap starts hands-free dictation, and the mic pressed again ends it. Change the shortcut in Wispr Flow and the mic follows.
+- **Warming up.** Where the mod listens by itself (Windows), a recognizer takes a moment to start, and what is said before that is lost. The mic button shows a hollow ring while it warms up and a green pause mark once it hears you: speak then. What you say lands phrase by phrase, and a press of the mic ends it.
 
 ### Usage meter
 
