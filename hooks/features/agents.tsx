@@ -2772,33 +2772,19 @@ export const registerAgents = (on: On, options: PluginOptions): void => {
 
     return (
       <Box flexDirection="column" paddingX={1}>
-        <Box flexDirection="row" justifyContent="space-between">
-          <Box flexDirection="row" columnGap={1} flexWrap="wrap" flexShrink={1}>
-            <Text color={C.ink} backgroundColor={accent} bold>
-              {` ▚ ${NAME} `}
-            </Text>
-            {tab(NEW, '+ New')}
-            {state.list.map((row, index) =>
-              tab(
-                row.id,
-                `${index + 1} ${firstLine(row.name, 18)}`,
-                row.status,
-                state.unread.includes(row.id),
-              ),
-            )}
-          </Box>
-          {/* The pane's own close button, at the right end of the row,
-              drawn as the + and the mic are: a cross with a cell at each
-              side. Claude Code's own mark on the frame is not the mod's. */}
-          <Box flexDirection="row" flexShrink={0} marginLeft={1}>
-            {control(
-              'pane:close',
-              'close the agents pane',
-              ' ✕ ',
-              getButtonInk(),
-              press(() => $.ui.close({ id: PANE })),
-            )}
-          </Box>
+        <Box flexDirection="row" columnGap={1} flexWrap="wrap">
+          <Text color={C.ink} backgroundColor={accent} bold>
+            {` ▚ ${NAME} `}
+          </Text>
+          {tab(NEW, '+ New')}
+          {state.list.map((row, index) =>
+            tab(
+              row.id,
+              `${index + 1} ${firstLine(row.name, 18)}`,
+              row.status,
+              state.unread.includes(row.id),
+            ),
+          )}
         </Box>
         {terminal !== undefined && keyStrip(terminal.Client)}
         {shown !== undefined && watchingHead(shown)}
