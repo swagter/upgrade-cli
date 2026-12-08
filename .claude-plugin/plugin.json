@@ -1,0 +1,115 @@
+{
+  "name": "1up",
+  "version": "0.1.0",
+  "description": "An 8-bit upgrade for Claude Code: attach files with a + button and chips, a mic button, the pixel mascot beside the working line, a usage meter, /font, /skill-manager, /look colors, a soft chime after long tasks and a friendlier question dialog. /guide lists everything.",
+  "author": {
+    "name": "Jorg Cimperman",
+    "url": "https://x.com/jorgcimperman"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "maxFiles": {
+      "type": "number",
+      "title": "Most files per message",
+      "description": "How many files can be attached to one message.",
+      "default": 20
+    },
+    "maxFileMb": {
+      "type": "number",
+      "title": "Largest file (MB)",
+      "description": "Files larger than this are not attached.",
+      "default": 30
+    },
+    "band": {
+      "type": "boolean",
+      "title": "Controls under the prompt",
+      "description": "Show the attach and mic controls, with their shortcuts, in the line under the prompt.",
+      "default": true
+    },
+    "hideWhenAway": {
+      "type": "boolean",
+      "title": "Hide controls while the window is not focused",
+      "description": "While another window has the focus, hide the attach and mic buttons and empty the line under the prompt.",
+      "default": true
+    },
+    "pasteChips": {
+      "type": "boolean",
+      "title": "Pasted files become chips",
+      "description": "A pasted or dropped file path is attached as a chip instead of landing as text.",
+      "default": true
+    },
+    "mascotStyle": {
+      "type": "string",
+      "title": "Mascot size",
+      "description": "auto, small or blocks. small is one row tall and needs a font with Unicode's block octants (Cascadia 2404 or later); blocks is two rows tall and works in every font. auto picks small in Windows Terminal, kitty and Ghostty.",
+      "default": "auto"
+    },
+    "meter": {
+      "type": "boolean",
+      "title": "Usage meter",
+      "description": "Show the usage meter at the right of the line under the prompt.",
+      "default": true
+    },
+    "chimeMinutes": {
+      "type": "number",
+      "title": "Long task (minutes)",
+      "description": "With the chime set to long tasks only, a task has to run at least this long before it sounds.",
+      "default": 5
+    },
+    "questionDialog": {
+      "type": "boolean",
+      "title": "Upgraded question dialog",
+      "description": "Show multiple-choice questions in the tinted dialog with a text field that takes files.",
+      "default": true
+    },
+    "attachKey": {
+      "type": "string",
+      "title": "Attach shortcut",
+      "description": "Key that opens the file picker from the prompt, such as alt+a. Empty turns it off.",
+      "default": "alt+a"
+    },
+    "imageKey": {
+      "type": "string",
+      "title": "Paste picture shortcut",
+      "description": "Attaches the picture on the clipboard, such as one copied from a web page.",
+      "default": "alt+i"
+    },
+    "expandKey": {
+      "type": "string",
+      "title": "Open tag shortcut",
+      "description": "Opens the link tag at the caret back into its full link, to edit it. Empty turns it off.",
+      "default": "alt+e"
+    },
+    "micKey": {
+      "type": "string",
+      "title": "Mic shortcut",
+      "description": "Key that starts dictation from the prompt, such as alt+d. Empty turns it off.",
+      "default": "alt+d"
+    },
+    "menuKey": {
+      "type": "string",
+      "title": "Menu shortcut",
+      "description": "Key that opens the menu from the prompt: every choice as a button, and the guide. Empty turns it off.",
+      "default": "alt+g"
+    },
+    "micSymbol": {
+      "type": "string",
+      "title": "Microphone symbol",
+      "description": "The character on the mic button, drawn in the accent colour.",
+      "default": "●"
+    },
+    "wisprHotkey": {
+      "type": "string",
+      "title": "Wispr Flow hotkey",
+      "description": "The mic presses the shortcut set in Wispr Flow's own settings. This hotkey is pressed on Windows only where those settings name none.",
+      "default": "ctrl+win+space"
+    },
+    "skillRoots": {
+      "type": "string",
+      "title": "Extra skill folders",
+      "description": "More folders for /skill-manager to scan, separated by semicolons.",
+      "default": ""
+    }
+  }
+}

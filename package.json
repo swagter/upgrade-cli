@@ -1,0 +1,14 @@
+{
+  "name": "upgrade-cli",
+  "version": "0.1.0",
+  "description": "1UP: power-ups for Claude Code. Install with: npx swagter/upgrade-cli",
+  "bin": {
+    "upgrade-cli": "install.js"
+  },
+  "files": [
+    "install.js"
+  ],
+  "license": "MIT",
+  "author": "Jorg Cimperman (https://x.com/jorgcimperman)",
+  "repository": "github:swagter/upgrade-cli"
+}

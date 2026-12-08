@@ -1,0 +1,710 @@
+import { placesFrom } from '../hooks/lib/os'
+import { quickStart, welcome } from '../hooks/features/guide'
+import { setupLink, setupSteps, setupText } from '../hooks/features/setup'
+import { bmpGrid } from '../hooks/lib/os'
+import { THANKS } from '../hooks/features/guide'
+import { keptFiles } from '../hooks/features/attach'
+import { lookRequest } from '../hooks/features/look'
+import { shouldChime } from '../hooks/features/chime'
+import { prefsFrom } from '../hooks/lib/prefs'
+import { grabbed, linkCommand } from '../hooks/lib/os'
+import { expect, test } from 'claude-code/testing'
+import {
+  barFill,
+  countText,
+  markColor,
+  tokenCount,
+} from '../hooks/client/meter'
+import { guideKeys, guideText } from '../hooks/features/guide'
+import { guidePieces } from '../hooks/features/menu'
+import {
+  spoken,
+  whyNot,
+  wisprShortcuts,
+  wisprTaps,
+} from '../hooks/features/mic'
+import { meterLine, usageRows } from '../hooks/features/usage'
+import {
+  hasLink,
+  labelOf,
+  linkKey,
+  linkNote,
+  linkTail,
+  settleEdit,
+  tagLinks,
+  tagNear,
+  tagPasted,
+  tagSpans,
+  trimLink,
+} from '../hooks/lib/links'
+import { thumbRows } from '../hooks/lib/thumb'
+
+import { parsePaths } from '../hooks/features/attach'
+import { hasSymbols, parseJsonc } from '../hooks/features/font'
+import { frontMatter, treeLines } from '../hooks/features/skills'
+import { circle, level } from '../hooks/lib/format'
+import { highlight } from '../hooks/lib/highlight'
+import { CODE_PALETTES } from '../hooks/lib/look'
+
+test('a paste of file paths is read as files, prose is not', async () => {
+  expect(parsePaths('C:\\Users\\me\\a.png\nC:\\Users\\me\\b c.txt', true)).toEqual([
+    'C:\\Users\\me\\a.png',
+    'C:\\Users\\me\\b c.txt',
+  ])
+  expect(parsePaths('"C:\\a b\\one.md" "C:\\two.md"', true)).toEqual([
+    'C:\\a b\\one.md',
+    'C:\\two.md',
+  ])
+  expect(parsePaths('/home/me/my\\ notes.md /tmp/x.log', false)).toEqual([
+    '/home/me/my notes.md',
+    '/tmp/x.log',
+  ])
+  expect(parsePaths('please look at /tmp/x.log', false)).toEqual([])
+  expect(parsePaths('/tmp/x.log\nand then some words', false)).toEqual([])
+})
+
+test('a skill file gives its name and description', async () => {
+  const text = '---\nname: deploy\ndescription: "Ships the app"\n---\n# Deploy\n'
+
+  expect(frontMatter(text)).toEqual({
+    name: 'deploy',
+    description: 'Ships the app',
+  })
+  expect(frontMatter('# No front matter')).toEqual({
+    name: null,
+    description: '',
+  })
+})
+
+test('a skill tree stems to each place and marks a differing copy', async () => {
+  const index = {
+    scannedAt: 0,
+    places: [
+      { dir: '/home/me/.claude/skills', label: '~ (all projects)', scope: 'user' as const },
+      { dir: '/work/app/.claude/skills', label: '/work/app', scope: 'project' as const },
+    ],
+    skills: [],
+  }
+  const skill = {
+    name: 'deploy',
+    description: '',
+    copies: [
+      { dir: '/home/me/.claude/skills/deploy', hash: 'aaaa' },
+      { dir: '/work/app/.claude/skills/deploy', hash: 'bbbb' },
+    ],
+  }
+
+  expect(treeLines(index, skill)).toEqual([
+    '├─ ~ (all projects)',
+    '└─ /work/app  ≠',
+  ])
+})
+
+test('code is colored by kind and keeps every character', async () => {
+  const source = 'const n = 42 // count\nprint("hi")'
+  const lines = highlight(source, 'ts', CODE_PALETTES.ocean)
+
+  expect(lines?.map(runs => runs.map(run => run.text).join('')).join('\n')).toBe(
+    source,
+  )
+  expect(lines?.[0]?.[0]).toEqual({
+    text: 'const',
+    color: CODE_PALETTES.ocean.keyword,
+  })
+  expect(lines?.[0]?.at(-1)?.color).toBe(CODE_PALETTES.ocean.comment)
+  expect(lines?.[1]?.[0]?.color).toBe(CODE_PALETTES.ocean.call)
+  expect(highlight('# Title', 'markdown', CODE_PALETTES.ocean)).toBe(null)
+})
+
+test('a settings file with comments and trailing commas is read', async () => {
+  const text = '{\n  // a note\n  "a": "x // not a comment",\n  "b": [1, 2,],\n}\n'
+
+  expect(parseJsonc(text)).toEqual({ a: 'x // not a comment', b: [1, 2] })
+})
+
+test('the meters run from empty to full', async () => {
+  expect([level(0), level(50), level(100)]).toEqual(['▁', '▅', '█'])
+  expect([circle(0), circle(50), circle(100)]).toEqual(['○', '◑', '●'])
+})
+
+test('a preview is three rows of six cells, fine or coarse', () => {
+  // The left half of the picture white, the right half black.
+  const grid = Array.from({ length: 144 }, (_, at) =>
+    at % 12 < 6 ? 'ffffff' : '000000',
+  ).join('')
+  const fine = thumbRows(grid, true)
+  const coarse = thumbRows(grid, false)
+
+  expect(fine.length).toBe(3)
+  expect(fine[0]?.length).toBe(6)
+  expect(fine[0]?.[0]?.backgroundColor).toBe('#ffffff')
+  expect(fine[0]?.[5]?.backgroundColor).toBe('#000000')
+  expect(coarse[0]?.[0]).toEqual({
+    glyph: '▀',
+    color: '#ffffff',
+    backgroundColor: '#ffffff',
+  })
+  expect(thumbRows('nonsense', true)).toEqual([])
+
+  // Beside another preview, the last cell leaves a sliver free at its right.
+  expect(thumbRows(grid, false, true)[0]?.[5]).toEqual({
+    glyph: '▊',
+    color: '#000000',
+  })
+  expect(thumbRows(grid, true, true)[0]?.[5]).toEqual({
+    glyph: '▊',
+    color: '#000000',
+  })
+  expect(thumbRows(grid, true, true)[0]?.[4]?.backgroundColor).toBe('#000000')
+})
+
+test('the small glyphs are drawn only where the terminal font is a Cascadia', () => {
+  expect(hasSymbols(null)).toBe(true)
+  expect(hasSymbols('Cascadia Code')).toBe(true)
+  expect(hasSymbols('Paper Mono')).toBe(false)
+  expect(hasSymbols('Paper Mono, Cascadia Mono')).toBe(false)
+})
+
+test('a usage mark is colored by how much is left', () => {
+  expect(markColor(null)).toBe('#6A9BCC')
+  expect(markColor(12)).toBe('#6A9BCC')
+  expect(markColor(70)).toBe('#E0A84A')
+  expect(markColor(89.9)).toBe('#E0A84A')
+  expect(markColor(90)).toBe('#E0604F')
+  expect(markColor(100)).toBe('#E0604F')
+})
+
+test('a usage bar fills from the left by eighths of a cell', () => {
+  expect(barFill(0)).toBe('    ')
+  expect(barFill(1)).toBe('▏   ')
+  expect(barFill(25)).toBe('█   ')
+  expect(barFill(50)).toBe('██  ')
+  expect(barFill(62.5)).toBe('██▌ ')
+  expect(barFill(100)).toBe('████')
+  expect(barFill(140)).toBe('████')
+})
+
+test('tokens spent are shown as a number, for the session and in total', () => {
+  expect([tokenCount(812), tokenCount(48_230), tokenCount(1_260_000)]).toEqual([
+    '812',
+    '48.2k',
+    '1.3M',
+  ])
+  expect(tokenCount(482_300)).toBe('482k')
+
+  const line = meterLine(
+    {
+      context: 12,
+      fiveHour: { percent: 34, resetsAt: null },
+      week: null,
+      month: '2026-12',
+      monthTokens: 900_000,
+      sessionTokens: 48_230,
+      totalTokens: 1_260_000,
+    },
+    0,
+  )
+
+  expect(line).toContain('session 48.2k tokens')
+  expect(line).toContain('total 1.3M')
+  expect(line).toContain('5h limit 34% used')
+})
+
+test('the card under the pointer spells each usage figure out', () => {
+  const rows = usageRows({
+    context: 12,
+    fiveHour: { percent: 34, resetsAt: null },
+    week: { percent: 91.4, resetsAt: '2026-12-10T09:00:00Z' },
+    month: '2026-12',
+    monthTokens: 900_000,
+    sessionTokens: 48_230,
+    totalTokens: 1_260_000,
+  })
+
+  expect(rows.map(row => row.name)).toEqual([
+    'session',
+    'total',
+    '5h limit',
+    'week limit',
+    'context',
+  ])
+  expect(rows[0]?.value).toBe('48.2k tokens')
+  expect(rows[1]?.note).toContain('900k of it this month')
+  expect(rows[2]).toEqual({ name: '5h limit', value: '34% used', note: '66% left' })
+  expect(rows[3]?.value).toBe('91% used')
+  expect(rows[3]?.note).toMatch(/^9% left, resets [A-Z][a-z]{2} \d\d:\d\d$/)
+})
+
+test('the token count turns between session and total, by the clock', () => {
+  const props = {
+    sessionTokens: 48_230,
+    totalTokens: 1_260_000,
+    fiveHour: null,
+    week: null,
+  }
+
+  expect(countText(props, 10)).toBe('session 48.2k')
+  expect(countText(props, 11)).toBe('total 1.3M')
+  // Nothing counted in the session yet: the total alone, never a zero.
+  expect(countText({ ...props, sessionTokens: 0 }, 10)).toBe('total 1.3M')
+})
+
+test("Wispr Flow's own shortcuts are read from its settings", () => {
+  const held = wisprShortcuts(
+    JSON.stringify({
+      prefs: { user: { shortcuts: { '27': 'dismiss', '160+220': 'ptt' } } },
+    }),
+  )
+
+  expect(held).toEqual({ handsFree: null, pushToTalk: [160, 220] })
+
+  const free = wisprShortcuts(
+    JSON.stringify({
+      prefs: { user: { shortcuts: { '162+91+32': 'popo', '160+220': 'ptt' } } },
+    }),
+  )
+
+  expect(free.handsFree).toEqual([162, 91, 32])
+  expect(wisprShortcuts('not json')).toEqual({ handsFree: null, pushToTalk: null })
+})
+
+const HOME = 'https://www.figma.com/design/AbC123/Landing-Page?node-id=1-2&t=xyz'
+const CART = 'https://figma.com/board/Zz9/Cart%20flow'
+
+test('a pasted Figma link becomes a tag, the same link the same tag', () => {
+  const first = tagLinks(`see ${HOME}, then ${CART}.`, [])
+
+  expect(first.text).toBe('see [figma1], then [figma2].')
+  expect(first.links).toEqual([HOME, CART])
+
+  const again = tagLinks(`and ${CART} again`, first.links)
+
+  expect(again.text).toBe('and [figma2] again')
+  expect(again.links).toEqual([HOME, CART])
+  expect(tagLinks('https://example.com/figma.com', []).text).toBe(
+    'https://example.com/figma.com',
+  )
+})
+
+test('a tag is one piece: deleted whole, stepped over, opened by a press', () => {
+  const links = [HOME]
+  const text = 'make [figma1] real'
+  const edit = { text, start: 0, end: 0, inputText: '', isPress: true }
+
+  // Backspace right behind the tag takes all of it.
+  expect(
+    settleEdit(
+      { ...edit, cursor: 13, start: 12, end: 13, key: 'backspace' },
+      { text: 'make [figma1 real', cursor: 12 },
+      links,
+    ),
+  ).toEqual({ text: 'make  real', cursor: 5 })
+
+  // The right arrow at its start lands past its end, the left one back.
+  expect(
+    settleEdit(
+      { ...edit, cursor: 5, start: 6, end: 6, key: 'right' },
+      { text, cursor: 6 },
+      links,
+    ),
+  ).toEqual({ text, cursor: 13 })
+  expect(
+    settleEdit(
+      { ...edit, cursor: 13, start: 12, end: 12, key: 'left' },
+      { text, cursor: 12 },
+      links,
+    ),
+  ).toEqual({ text, cursor: 5 })
+
+  // A press inside it opens it into the link, the caret after the link.
+  expect(
+    settleEdit({ ...edit, cursor: 18, start: 8, end: 8 }, { text, cursor: 8 }, links),
+  ).toEqual({ text: `make ${HOME} real`, cursor: 5 + HOME.length })
+
+  // A move no key made right after arrow keys is more arrow keys.
+  expect(
+    settleEdit(
+      { ...edit, cursor: 13, start: 9, end: 9, isPress: false },
+      { text, cursor: 9 },
+      links,
+    ),
+  ).toEqual({ text, cursor: 5 })
+
+  // A tag that names no link is plain text.
+  expect(tagSpans('[figma7]', links)).toEqual([])
+  expect(tagNear({ text, cursor: 18 }, links)?.index).toBe(0)
+})
+
+test('the model is told which link each tag in a message stands for', () => {
+  const note = linkNote('build [figma2] like [figma2]', [HOME, CART])
+
+  expect(note).toContain(`- [figma2] = ${CART}`)
+  expect(note).not.toContain('[figma1]')
+  expect(linkNote('no tags here', [HOME])).toBe('')
+})
+
+test('a service that fails to start says why, briefly', () => {
+  expect(whyNot(new Error('no such\n  command'))).toBe(' (no such command)')
+  expect(whyNot(undefined)).toBe('')
+  expect(whyNot(new Error('x'.repeat(300))).length).toBe(123)
+})
+
+test('a link pasted in pieces still ends as one tidy tag', () => {
+  // The whole link inside what was put in: the caret stays behind it.
+  const whole = `look ${HOME} ok`
+  const one = tagPasted({ text: whole, cursor: whole.length }, 5, whole.length, [])
+
+  expect(one.text).toBe('look [figma1] ok')
+  expect(one.cursor).toBe('look [figma1] ok'.length)
+  expect(one.links).toEqual([HOME])
+
+  // Its start already in the box, the rest just put in.
+  const cut = 30
+  const joined = tagPasted(
+    { text: HOME, cursor: HOME.length },
+    cut,
+    HOME.length,
+    [],
+  )
+
+  expect(joined.text).toBe('[figma1]')
+  expect(joined.cursor).toBe(8)
+
+  // A link the paste did not touch is left as it stands.
+  const apart = `${HOME} and more`
+  const left = tagPasted(
+    { text: apart, cursor: apart.length },
+    HOME.length + 1,
+    apart.length,
+    [],
+  )
+
+  expect(left.text).toBe(apart)
+
+  // The piece after a tag: all of it up to the first blank goes on the link.
+  expect(linkTail('ge?node-id=120-345&t=abc next')).toBe(
+    'ge?node-id=120-345&t=abc',
+  )
+  expect(linkTail(' next')).toBe('')
+})
+
+test('two copies of one frame are one tag, whatever token each copy carries', () => {
+  const first = 'https://www.figma.com/design/AbC123/Board?node-id=120-345&t=q1W2e3-4'
+  const again = 'https://www.figma.com/design/AbC123/Board-v2?node-id=120%3A345&t=zZ9-11&m=dev'
+  const other = 'https://www.figma.com/design/AbC123/Board?node-id=120-999&t=q1W2e3-4'
+
+  expect(linkKey(first)).toBe('AbC123#120-345')
+  expect(linkKey(again)).toBe(linkKey(first))
+  expect(linkKey(other)).not.toBe(linkKey(first))
+
+  const one = tagLinks(`use ${first}`, [])
+  const two = tagLinks(`and again ${again} but not ${other}`, one.links)
+
+  expect(two.text).toBe('and again [figma1] but not [figma2]')
+  // The tag keeps its number and takes the newest copy of the link.
+  expect(two.links).toEqual([again, other])
+
+  const box = `${first} then ${again}`
+  const both = tagPasted({ text: box, cursor: box.length }, 0, box.length, [])
+
+  expect(both.text).toBe('[figma1] then [figma1]')
+})
+
+test('what was said goes in with a blank where it would run into a word', () => {
+  expect(spoken('hello there', '')).toBe('hello there')
+  expect(spoken('hello there', 'fix this')).toBe(' hello there')
+  expect(spoken('hello there', 'fix this ')).toBe('hello there')
+})
+
+test('a link with brackets in its file name is taken whole', () => {
+  const link =
+    'https://www.figma.com/file/XyZ789/Sample-Kit-(Community)?node-id=0-1&t=AbC-1'
+  const asked = tagLinks(`does ${link}? work`, [])
+
+  expect(asked.text).toBe('does [figma1]? work')
+  expect(asked.links).toEqual([link])
+
+  // Brackets around a link are the sentence's, as is a full stop behind it.
+  expect(tagLinks(`(see ${link}).`, []).text).toBe('(see [figma1]).')
+  expect(trimLink('https://www.figma.com/file/K/Name-(Draft)')).toBe(
+    'https://www.figma.com/file/K/Name-(Draft)',
+  )
+  expect(trimLink('https://www.figma.com/file/K/Name),')).toBe(
+    'https://www.figma.com/file/K/Name',
+  )
+})
+
+test('with shortening on for every link, each takes a tag named for its site', () => {
+  const repo = 'https://github.com/acme/widgets/pull/42'
+  const gist = 'https://gist.github.com/acme/abc123'
+  const news = 'https://www.bbc.co.uk/news/technology-1'
+  const text = `compare ${repo} with ${HOME}, ${gist} and ${news}.`
+
+  // Off, only the Figma link is a tag.
+  expect(tagLinks(text, []).text).toBe(
+    `compare ${repo} with [figma1], ${gist} and ${news}.`,
+  )
+  expect(hasLink(repo)).toBe(false)
+  expect(hasLink(repo, true)).toBe(true)
+
+  // On, every link is, numbered among those of its own site.
+  const all = tagLinks(text, [], true)
+
+  expect(all.text).toBe('compare [github1] with [figma1], [github2] and [bbc1].')
+  expect(all.links).toEqual([repo, HOME, gist, news])
+  expect([labelOf(repo), labelOf(news), labelOf('http://127.0.0.1:3000/x')]).toEqual([
+    'github',
+    'bbc',
+    'link',
+  ])
+
+  // The same link again is the same tag, and each tag finds its link.
+  expect(tagLinks(`again ${gist}`, all.links, true).text).toBe('again [github2]')
+  expect(tagSpans(all.text, all.links).map(span => span.index)).toEqual([0, 1, 2, 3])
+  expect(linkNote('see [github2]', all.links)).toContain(`- [github2] = ${gist}`)
+})
+
+test('the guide names every command and the shortcuts as they are set', () => {
+  const guide = guideText(guideKeys({ attachKey: 'alt+u', micKey: '' }))
+
+  for (const command of [
+    'attach',
+    'shorten',
+    'mic',
+    'usage-meter',
+    'look',
+    'font',
+    'skill-manager',
+    'chime',
+    'guide',
+  ]) {
+    expect(guide).toContain(`/${command}`)
+  }
+
+  // A shortcut set otherwise shows as set; one turned off is left out.
+  expect(guide).toContain('+ button, alt+u, /attach')
+  expect(guide).toContain('mic button, /mic')
+  expect(guide.split('\n')[0]).toBe('1UP · power-ups for Claude Code')
+})
+
+test('a link goes to its app through the system, with no key pressed', () => {
+  const link = 'wispr-flow://start-hands-free'
+
+  expect(linkCommand('windows', link)).toEqual([
+    'rundll32.exe',
+    'url.dll,FileProtocolHandler',
+    link,
+  ])
+  expect(linkCommand('mac', link)).toEqual(['open', link])
+  // Behind the terminal, so what the app types lands in the prompt.
+  expect(linkCommand('mac', link, true)).toEqual(['open', '-g', link])
+  expect(linkCommand('windows', link, true)).toEqual(linkCommand('windows', link))
+  expect(linkCommand('linux', link)).toEqual(['xdg-open', link])
+})
+
+test('Wispr Flow is started by a double tap of the shortcut its settings name', () => {
+  // Left Shift + backslash for dictation, and no hands-free shortcut.
+  const set = wisprShortcuts(
+    JSON.stringify({ prefs: { user: { shortcuts: { '27': 'dismiss', '160+220': 'ptt' } } } }),
+  )
+
+  expect(wisprTaps(set, true)).toEqual({ keys: [160, 220], times: 2 })
+  expect(wisprTaps(set, false)).toEqual({ keys: [160, 220], times: 1 })
+
+  // A hands-free shortcut of its own is pressed once, to start and to end.
+  const own = { handsFree: [162, 91, 32], pushToTalk: [160, 220] }
+
+  expect(wisprTaps(own, true)).toEqual({ keys: [162, 91, 32], times: 1 })
+  expect(wisprTaps(own, false)).toEqual({ keys: [162, 91, 32], times: 1 })
+  expect(wisprTaps({ handsFree: null, pushToTalk: null }, true)).toBeUndefined()
+})
+
+test('one reading of the clipboard says files or text', () => {
+  expect(grabbed('files\r\nC:\\a\\cat.png\r\nC:\\a\\dog.png\r\n')).toEqual({
+    files: ['C:\\a\\cat.png', 'C:\\a\\dog.png'],
+    text: '',
+  })
+  // "hi" and a line break, as base64 of its UTF-16 units.
+  expect(grabbed('text\r\naABpAA0ACgA=\r\n')).toEqual({ files: [], text: 'hi\n' })
+  expect(grabbed('')).toEqual({ files: [], text: '' })
+})
+
+test('the guide colors commands, keys and arguments apart', () => {
+  expect(guidePieces('+ button, alt+a, /attach')).toEqual([
+    { text: '+ button', kind: 'plain' },
+    { text: ', ', kind: 'plain' },
+    { text: 'alt+a', kind: 'key' },
+    { text: ', ', kind: 'plain' },
+    { text: '/attach', kind: 'command' },
+  ])
+  expect(guidePieces('/shorten [on | off]')).toEqual([
+    { text: '/shorten', kind: 'command' },
+    { text: ' [on | off]', kind: 'args' },
+  ])
+  expect(guidePieces('Enter on an empty input')).toEqual([
+    { text: 'Enter', kind: 'key' },
+    { text: ' on an empty input', kind: 'plain' },
+  ])
+})
+
+test('the chime sounds for a finished task as the menu has it', () => {
+  const task = { durationMs: 45_000, isAborted: false }
+
+  expect(shouldChime('all', 5, task)).toBe(true)
+  expect(shouldChime('long', 5, task)).toBe(false)
+  expect(shouldChime('long', 5, { ...task, durationMs: 6 * 60_000 })).toBe(true)
+  expect(shouldChime('off', 5, task)).toBe(false)
+  // A quick reply, a stopped task and a subagent's run get none.
+  expect(shouldChime('all', 5, { ...task, durationMs: 4_000 })).toBe(false)
+  expect(shouldChime('all', 5, { ...task, isAborted: true })).toBe(false)
+  expect(shouldChime('all', 5, { ...task, agentId: 'a1' })).toBe(false)
+})
+
+test('the choices start as installed and keep what was chosen', () => {
+  expect(prefsFrom(undefined, undefined)).toEqual({
+    links: 'figma',
+    chime: 'all',
+    mascot: true,
+  })
+  // What the older store said of every link is carried over.
+  expect(prefsFrom(undefined, true).links).toBe('all')
+  expect(prefsFrom({ links: 'off', chime: 'long', mascot: false }, true)).toEqual({
+    links: 'off',
+    chime: 'long',
+    mascot: false,
+  })
+  expect(prefsFrom({ links: 'sideways', mascot: 'yes' }, undefined)).toEqual({
+    links: 'figma',
+    chime: 'all',
+    mascot: true,
+  })
+})
+
+test('a look is asked for by its part first: ui or code', () => {
+  expect(lookRequest('ui blue')).toEqual({ kind: 'accent', name: 'blue' })
+  expect(lookRequest('ui lines')).toEqual({ kind: 'lines' })
+  expect(lookRequest('code ocean')).toEqual({ kind: 'code', name: 'ocean' })
+  expect(lookRequest('code default')).toEqual({ kind: 'code', name: 'engine' })
+  expect(lookRequest('')).toEqual({ kind: 'open' })
+  expect(lookRequest('ui')).toEqual({ kind: 'open' })
+  expect(lookRequest('reset')).toEqual({ kind: 'reset' })
+  // A color by itself still goes to its own part.
+  expect(lookRequest('purple')).toEqual({ kind: 'accent', name: 'purple' })
+  expect(lookRequest('warm')).toEqual({ kind: 'code', name: 'warm' })
+  // A code palette is no UI color, and says so.
+  expect(lookRequest('ui ocean').kind).toBe('unknown')
+  expect(lookRequest('code blue').kind).toBe('unknown')
+})
+
+test('files kept for a session come back whole, and nothing else does', () => {
+  expect(
+    keptFiles([
+      { path: '/a/cat.png', name: 'cat.png', size: 12, thumb: 'a1b2c3' },
+      { path: '/a/notes.md', name: 'notes.md', size: 3 },
+      { path: 7, name: 'bad', size: 1 },
+      'nonsense',
+    ]),
+  ).toEqual([
+    { path: '/a/cat.png', name: 'cat.png', size: 12, thumb: 'a1b2c3' },
+    { path: '/a/notes.md', name: 'notes.md', size: 3 },
+  ])
+  expect(keptFiles(undefined)).toEqual([])
+})
+
+test('a picture a Mac shrank is read into the grid a chip draws', () => {
+  // Two by two, 24 bits, stored last row first, each row padded to 8 bytes.
+  const head = '424d' + '46000000' + '00000000' + '36000000'
+  const info =
+    '28000000' + '02000000' + '02000000' + '0100' + '1800' + '00'.repeat(24)
+  const rows = 'ff0000' + '00ff00' + '0000' + '0000ff' + 'ffffff' + '0000'
+
+  // Top row red then white, bottom row blue then green.
+  expect(bmpGrid(head + info + rows, 2)).toBe('ff0000ffffff0000ff00ff00')
+  expect(bmpGrid(head + info + rows, 3)).toBe(null)
+  expect(bmpGrid('not a picture', 2)).toBe(null)
+})
+
+test('the thanks said once after installing names the author', () => {
+  expect(THANKS).toBe(
+    'Thanks for installing 1UP by Jorg Cimperman (https://x.com/jorgcimperman)',
+  )
+})
+
+test('the Wispr Flow guide leads a Mac through both permissions, in order', () => {
+  const mac = setupSteps('mac', 'alt+d')
+
+  expect(mac.map(step => step.action)).toEqual([
+    'wispr',
+    'microphone',
+    'accessibility',
+    'use',
+    undefined,
+    undefined,
+  ])
+  expect(setupLink('mac', 'microphone')).toBe(
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+  )
+  expect(setupLink('mac', 'accessibility')).toBe(
+    'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+  )
+  // Windows has no page for Accessibility, and no step for it.
+  expect(setupLink('windows', 'accessibility')).toBe(undefined)
+  expect(setupLink('windows', 'microphone')).toBe('ms-settings:privacy-microphone')
+  expect(setupSteps('windows', '').some(step => step.action === 'accessibility')).toBe(false)
+  expect(setupText('mac', 'alt+d').split('\n')[0]).toBe('1UP · Wispr Flow on macOS')
+  expect(setupText('mac', 'alt+d')).toContain('press the mic button or alt+d')
+  expect(setupText('mac', '')).not.toContain(' or .')
+})
+
+test('the welcome is the thanks, then a quick start with the keys in use', () => {
+  const said = welcome(guideKeys({ attachKey: 'alt+u', micKey: '', imageKey: '' }))
+  const lines = said.split('\n')
+
+  expect(lines[0]).toBe(THANKS)
+  expect(lines[2]).toBe('Quick start')
+  expect(said).toContain('+ or alt+u')
+  expect(said).toContain('? or alt+g')
+  // A key turned off leaves its button, and no dangling "or".
+  expect(lines.some(line => line.startsWith('mic  '))).toBe(true)
+  expect(said).not.toContain('copied picture')
+  expect(lines.at(-1)).toMatch(/^\/guide\s+everything else$/)
+  // Short enough to read at a glance.
+  expect(quickStart(guideKeys({})).length).toBe(6)
+})
+
+test('folders follow the machine: its variables first, the usual place last', () => {
+  const windows = placesFrom('windows', {
+    USERPROFILE: 'D:\\People\\ana',
+    LOCALAPPDATA: 'E:\\Local\\',
+    TEMP: 'T:\\tmp',
+    CLAUDE_CONFIG_DIR: 'D:\\cc',
+  })
+
+  expect(windows.temp).toBe('T:\\tmp')
+  expect(windows.local).toBe('E:\\Local')
+  expect(windows.fonts).toBe('E:\\Local\\Microsoft\\Windows\\Fonts')
+  // Not set: under the home folder, wherever that is.
+  expect(windows.roaming).toBe('D:\\People\\ana\\AppData\\Roaming')
+  expect(windows.claude).toBe('D:\\cc')
+
+  const mac = placesFrom('mac', { HOME: '/Users/ana', TMPDIR: '/var/folders/x/T/' })
+
+  expect(mac.temp).toBe('/var/folders/x/T')
+  expect(mac.fonts).toBe('/Users/ana/Library/Fonts')
+  expect(mac.config).toBe('/Users/ana/Library/Application Support')
+  expect(mac.xdg).toBe('/Users/ana/.config')
+  expect(mac.claude).toBe('/Users/ana/.claude')
+
+  const linux = placesFrom('linux', {
+    HOME: '/home/ana',
+    XDG_CONFIG_HOME: '/home/ana/cfg',
+    XDG_DATA_HOME: '/data/ana',
+  })
+
+  expect(linux.temp).toBe('/tmp')
+  expect(linux.config).toBe('/home/ana/cfg')
+  expect(linux.fonts).toBe('/data/ana/fonts')
+  expect(placesFrom('linux', { HOME: '/home/ana' }).fonts).toBe(
+    '/home/ana/.local/share/fonts',
+  )
+})

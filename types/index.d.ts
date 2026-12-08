@@ -1,0 +1,124 @@
+export type UpgradePackAttachment = {
+  path: string
+  name: string
+  size: number
+  // A picture's preview: a square grid of its pixels, six hex digits each.
+  thumb?: string
+}
+
+export type UpgradePackWindow = { percent: number; resetsAt: string | null }
+
+export type UpgradePackUsage = {
+  context: number | null
+  fiveHour: UpgradePackWindow | null
+  week: UpgradePackWindow | null
+  month: string
+  monthTokens: number
+  // Tokens spent in this session, counted from when the mod first saw it.
+  sessionTokens: number
+  // Tokens spent in every session since the mod began counting.
+  totalTokens: number
+}
+
+export type UpgradePackQuestion = {
+  question: string
+  header: string
+  multiSelect: boolean
+  options: { label: string; description: string }[]
+}
+
+export type UpgradePackAsk = {
+  id: string
+  questions: UpgradePackQuestion[]
+  index: number
+  answers: Record<string, string>
+  picked: number[]
+  files: string[]
+}
+
+export type UpgradePackPlace = {
+  dir: string
+  label: string
+  scope: 'user' | 'project'
+}
+
+export type UpgradePackSkillCopy = { dir: string; hash: string }
+
+export type UpgradePackSkill = {
+  name: string
+  description: string
+  copies: UpgradePackSkillCopy[]
+}
+
+export type UpgradePackSkillIndex = {
+  scannedAt: number
+  places: UpgradePackPlace[]
+  skills: UpgradePackSkill[]
+}
+
+export type UpgradePackSkillsUi = {
+  view: 'tree' | 'pick'
+  filter: string
+  source: string
+  target: string
+  picked: string[]
+  page: number
+  note: string
+  isBusy: boolean
+}
+
+export type UpgradePackFontUi = {
+  terminal: string
+  current: string | null
+  note: string
+  isBusy: boolean
+}
+
+export type UpgradePackLook = {
+  accent: 'orange' | 'blue' | 'purple'
+  code: 'engine' | 'warm' | 'ocean' | 'violet'
+  dimLines: boolean
+  note: string
+}
+
+export type UpgradePackMenu = {
+  tab: 'controls' | 'guide'
+  // The dictation services this machine has, and the one in use.
+  services: { id: string; label: string }[]
+  service: string | null
+  note: string
+}
+
+// The choices made in the menu, as the session holds them while it draws.
+export type UpgradePackPrefs = {
+  links: 'off' | 'figma' | 'all'
+  chime: 'off' | 'all' | 'long'
+  mascot: boolean
+}
+
+// The Wispr Flow setup guide: whose steps it shows, and its last word.
+export type UpgradePackSetup = {
+  system: 'mac' | 'windows'
+  note: string
+}
+
+declare module 'claude-code' {
+  interface PluginState {
+    '1up': {
+      attachments: Shaped<UpgradePackAttachment[]>
+      // The Figma links pasted in this session; a link's place is its tag's number.
+      links: Shaped<string[]>
+      // True while the mod itself listens on the microphone.
+      listening: Shaped<boolean>
+      menu: Shaped<UpgradePackMenu>
+      setup: Shaped<UpgradePackSetup>
+      prefs: Shaped<UpgradePackPrefs>
+      usage: Shaped<UpgradePackUsage>
+      ask: Shaped<UpgradePackAsk | null>
+      skills: Shaped<UpgradePackSkillIndex | null>
+      skillsUi: Shaped<UpgradePackSkillsUi>
+      fontUi: Shaped<UpgradePackFontUi>
+      look: Shaped<UpgradePackLook>
+    }
+  }
+}

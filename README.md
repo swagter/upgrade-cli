@@ -1,0 +1,170 @@
+# 1UP
+
+**Power-ups for Claude Code.** An 8-bit set of buttons, tags and meters for the terminal: attach files with a `+`, talk instead of type, keep long links out of your prompt, and see what a session costs.
+
+Press the `?` button above the input, or `alt+g`, for the menu: every choice as a button, and this guide in short. It opens at once, also while Claude is working.
+
+## Install
+
+One command, in any terminal:
+
+```
+npx swagter/upgrade-cli
+```
+
+That is all: 1UP is then on in every folder you start Claude Code in, and greets you with a quick start. Run it again later to update.
+
+No Node on your machine? Claude Code's own installer does the same:
+
+```
+claude plugin install 1up --marketplace swagter/upgrade-cli
+```
+
+or, at Claude Code's prompt, `/plugin install 1up --marketplace swagter/upgrade-cli`.
+
+Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgcimperman). 1UP is an independent project: it is not made or endorsed by Anthropic.
+
+## What you get
+
+| | |
+| --- | --- |
+| **Attach** | A `+` button, file chips and picture previews above the input. Paste a picture with `ctrl+v`. |
+| **Link tags** | A pasted Figma link shows as `[figma1]`; Claude still gets the full link. `/shorten` does it for every link. |
+| **Mic** | A mic button that turns speech into text in the input. |
+| **Usage meter** | Tokens spent and your 5-hour and week limits, under the input. |
+| **Look** | Accent and code colors with `/look`, terminal fonts with `/font`. |
+| **Skill manager** | Every skill and where it lives, with import and merge. |
+| **Extras** | The pixel mascot, a chime after long tasks, a friendlier question dialog. |
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/guide` | Opens the menu on its guide. `/guide text` prints the guide instead. |
+| `/attach` | Opens the file picker. `/attach <paths>` attaches by path, `/attach paste` takes the clipboard, `/attach clear` drops everything. |
+| `/shorten` | Opens the menu on the link tags. `/shorten figma` (as installed), `/shorten all` and `/shorten off` set them directly. The choice is kept. |
+| `/mic` | Starts dictation. `/mic setup` walks through Wispr Flow step by step. `/mic switch` chooses the service; `/mic system`, `/mic wispr` and `/mic builtin` set it directly. |
+| `/usage-meter` | Prints the usage meter as a line of text. |
+| `/look` | Opens the colors pane. `/look ui orange`, `blue` or `purple` sets the interface's accent and `/look ui lines` dims the prompt lines until you type; `/look code warm`, `ocean`, `violet` or `default` sets the colors of code in replies; `/look reset` undoes it all. |
+| `/font` | Picks a terminal font. `/font <name>` sets one by name, `/font reset` puts the old one back. |
+| `/skill-manager` | Opens the skills pane. `/skill-manager tree` prints it as text. |
+| `/chime` | Plays the chime that marks a finished long task. |
+
+## Shortcuts
+
+| Key | What it does |
+| --- | --- |
+| `alt+g` | Open the menu and guide. |
+| `alt+a` | Open the file picker. |
+| `ctrl+v` | Attach the picture or files on the clipboard; text pastes as usual. |
+| `alt+i` | Attach the picture on the clipboard. |
+| `alt+d` | Start dictation; again to stop. |
+| `alt+e` | Open the link tag at the caret back into its full link. |
+| `Enter` on an empty input | Send the attachments by themselves. |
+| `Backspace` behind a tag | Remove the whole tag. |
+
+Every key can be changed, or turned off by leaving it empty, in the mod's options.
+
+## How the parts behave
+
+### Attachments
+
+Files sit as chips above the input until you send. A picture shows as a small preview; hover it for its name and size, and press the cross to take it off. A pasted or dropped file path becomes a chip instead of text. Up to 20 files of 30 MB each by default.
+
+### Link tags
+
+A long link makes a prompt hard to read, so a pasted Figma link is shown as a short tag. The same frame pasted twice keeps the same number, even though Figma gives every copy a different share token. A tag behaves as one character: arrows step over it and Backspace removes it whole. Click it, or press `alt+e`, to open it back into the link.
+
+With `/shorten all`, every other link gets a tag too, named for its site and numbered per site: `[github1]`, `[github2]`, `[bbc1]`.
+
+### Mic
+
+Three services, chosen with `/mic switch`:
+
+- **System.** On Windows the mod listens with Windows' own speech recognition and puts the text in the input. While it listens the button shows a pause mark; press it to stop and keep what was heard. It also stops when you pause, or after 60 seconds. Windows uses its online recognizer when "Online speech recognition" is on in Settings → Privacy & security → Speech, and the offline one otherwise.
+- **Wispr Flow.** Starts Wispr Flow if it is not running, reads the shortcut set in Wispr Flow's own settings and presses it for you: a double tap starts hands-free dictation, and the mic pressed again ends it. Change the shortcut in Wispr Flow and the mic follows.
+- **Claude Code voice.** Claude Code's own `/voice`.
+
+### Usage meter
+
+The meter shows the tokens spent in this session, then the total since the mod began counting, and a bar each for the 5-hour and week limits. The bars turn amber from 70% and red from 90%. Hover the meter for exact figures. Tokens are counted when a turn ends.
+
+## The menu
+
+Press `?` above the input, or `alt+g`. Every choice is a button, and each is kept across sessions:
+
+- **Mic**: the dictation service.
+- **Links**: Figma links (as installed), every link, or off.
+- **Chime**: after every task, after long tasks only, or off.
+- **Mascot**: on or off.
+- **Look, Skills**: open the colors, the font picker and the skill manager.
+
+## Options
+
+Open `/plugin`, choose the mod, and set its options.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| Most files per message | 20 | How many files one message can carry. |
+| Largest file (MB) | 30 | Larger files are not attached. |
+| Controls under the prompt | on | Shows the attach and mic controls. |
+| Hide controls while the window is not focused | on | Hides the buttons and labels while another window has the focus. The meter stays. |
+| Pasted files become chips | on | A pasted or dropped file path is attached. |
+| Mascot size | auto | `small` needs a font with block octants, `blocks` works in every font. |
+| Usage meter | on | Shows the meter. |
+| Long task (minutes) | 5 | What counts as a long task for the chime. |
+| Upgraded question dialog | on | The tinted dialog for multiple-choice questions. |
+| Microphone symbol | ● | The character on the mic button. |
+| Wispr Flow hotkey | ctrl+win+space | Pressed on Windows only where Wispr Flow's settings name no shortcut. |
+| Extra skill folders | none | More folders for `/skill-manager`, separated by semicolons. |
+
+## Windows Terminal and ctrl+v
+
+Windows Terminal keeps `ctrl+v` for itself, so a copied picture never reaches Claude Code. To let the mod see the key, add this to Windows Terminal's `settings.json`:
+
+```json
+"actions": [
+  { "command": { "action": "sendInput", "input": "\u0016" }, "id": "User.sendCtrlV" }
+],
+"keybindings": [
+  { "id": "User.sendCtrlV", "keys": "ctrl+v" }
+]
+```
+
+Text still pastes with `ctrl+v` afterwards; the mod reads the clipboard itself. Without this change, use `alt+i` or `/attach paste`.
+
+## macOS
+
+- **Keys.** The shortcuts are written `alt+…`: that is the Option key. In Terminal turn on Settings > Profiles > Keyboard > Use Option as Meta key; in iTerm2 set Settings > Profiles > Keys > Left Option key to Esc+. Claude Code's own `/terminal-setup` does the same.
+- **Pictures and files.** `alt+i` or `/attach paste` attaches the picture on the clipboard, or a file copied in Finder. `cmd+v` stays the terminal's own paste.
+- **Mic.** Wispr Flow is started through its own link and stays behind the terminal. System dictation is started from the terminal's Edit menu, which macOS allows once your terminal is listed under System Settings > Privacy & Security > Accessibility; until then the mod tells you to press your dictation key.
+- **Fonts.** `/font` downloads and installs the font. Ghostty, kitty, Alacritty and the VS Code terminal are switched to it; in Terminal, iTerm2 and Warp you pick it in the terminal's own settings, and the mod says where.
+
+## Wispr Flow on macOS
+
+Run `/mic setup`, or press **Wispr Flow setup** in the menu. Each step has a button that does it for you:
+
+1. **Get Wispr Flow.** Install it from wisprflow.ai, open it once and sign in. *Open Wispr Flow* starts it, or opens its site if it is not installed.
+2. **Allow the microphone.** *Open Microphone settings* takes you to System Settings > Privacy & Security > Microphone. Turn on Wispr Flow.
+3. **Allow Accessibility.** *Open Accessibility settings* takes you to System Settings > Privacy & Security > Accessibility. Turn on Wispr Flow: this is what lets it type your words into the terminal.
+4. **Make it the mic.** *Use Wispr Flow* sets it as the mic's service.
+5. **Talk.** Press the mic button or `alt+d`. Press it again to stop, and your words land in the input.
+
+Your terminal itself needs no permission for this. The same guide shows the Windows steps on Windows.
+
+## What works where
+
+The buttons and the meter are drawn in the terminal's fullscreen layout.
+
+| | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| Attach, link tags, menu, guide, usage meter, look, skills, chime, mascot | yes | yes | yes |
+| File picker | yes | yes | with `zenity` or `kdialog` |
+| Picture from the clipboard | yes | yes | with `wl-paste` or `xclip` |
+| Picture previews on chips | yes | yes | no |
+| Mic: Wispr Flow | yes | yes | where Wispr Flow runs |
+| Mic: the mod's own speech capture | yes | no (system dictation instead) | no |
+| Fonts: install | yes | yes | yes |
+| Fonts: switch the terminal | Windows Terminal, VS Code, Alacritty | Ghostty, kitty, Alacritty, VS Code | Ghostty, kitty, Alacritty, VS Code |
+
+Nothing assumes where things are installed: the home, temporary, settings, font and Claude Code folders are read from the system (`CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `TMPDIR`, `LOCALAPPDATA` and the like are followed), and Wispr Flow is looked up wherever it was installed.

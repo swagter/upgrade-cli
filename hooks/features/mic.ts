@@ -1,0 +1,494 @@
+import { atom, update } from 'claude-code'
+import type { EngineInterface, On, PluginOptions } from 'claude-code'
+
+import { textOption } from '../lib/format'
+import { findWispr, launchWispr } from '../lib/wispr'
+import { openSetup, setupTextHere } from './setup'
+import {
+  getMachine,
+  getPlaces,
+  listenForSpeech,
+  openLink,
+  startDictation,
+  pressHotkey,
+  pressKeys,
+  speechStopFile,
+} from '../lib/os'
+
+type Provider = 'wispr' | 'builtin' | 'system'
+
+const STORE_KEY = 'mic.provider'
+
+const LABELS: Record<Provider, string> = {
+  wispr: 'Wispr Flow',
+  builtin: 'Claude Code voice',
+  system: 'System dictation',
+}
+
+const isProvider = (value: unknown): value is Provider =>
+  value === 'wispr' || value === 'builtin' || value === 'system'
+
+// Whether Wispr Flow is on this machine, wherever it was installed.
+export async function hasWisprFlow($: EngineInterface): Promise<boolean> {
+  return (await findWispr($)) !== null
+}
+
+export type WisprShortcuts = {
+  handsFree: number[] | null
+  pushToTalk: number[] | null
+}
+
+// The dictation shortcuts Wispr Flow is set to, from its settings file. It
+// keeps them as the keys' codes joined by `+`, each naming what it does:
+// `popo` is hands-free, pressed once to start and once to stop, and `ptt` is
+// push-to-talk, held while speaking.
+export const wisprShortcuts = (text: string): WisprShortcuts => {
+  const found: WisprShortcuts = { handsFree: null, pushToTalk: null }
+  let settings: unknown
+
+  try {
+    settings = JSON.parse(text)
+  } catch {
+    return found
+  }
+
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+  const prefs = isRecord(settings) ? settings.prefs : undefined
+  const user = isRecord(prefs) ? prefs.user : undefined
+  const shortcuts = isRecord(user) ? user.shortcuts : undefined
+
+  if (!isRecord(shortcuts)) {
+    return found
+  }
+
+  for (const [keys, action] of Object.entries(shortcuts)) {
+    const codes = keys.split('+').map(Number)
+
+    if (codes.length === 0 || codes.some(code => !Number.isInteger(code))) {
+      continue
+    }
+
+    if (action === 'popo') found.handsFree ??= codes
+    if (action === 'ptt') found.pushToTalk ??= codes
+  }
+
+  return found
+}
+
+async function readWisprShortcuts($: EngineInterface): Promise<WisprShortcuts> {
+  const { platform } = await getMachine($)
+
+  // The codes are Windows' own, so they are read there only.
+  if (platform !== 'windows') {
+    return { handsFree: null, pushToTalk: null }
+  }
+
+  const { roaming } = await getPlaces($)
+  const text = await $.fs
+    .read(`${roaming}\\Wispr Flow\\config.json`)
+    .catch(() => '')
+
+  return wisprShortcuts(text)
+}
+
+async function hasBuiltinVoice($: EngineInterface): Promise<boolean> {
+  const commands = await $.command.list().catch(() => [])
+
+  return commands.some(
+    command => command.name === 'voice' && command.source === 'builtin',
+  )
+}
+
+// The services this machine can dictate with, the better ones first.
+async function available($: EngineInterface): Promise<Provider[]> {
+  const found: Provider[] = []
+
+  if (await hasWisprFlow($)) found.push('wispr')
+  if (await hasBuiltinVoice($)) found.push('builtin')
+  found.push('system')
+
+  return found
+}
+
+// How to change the service later: said once, when one is first settled on.
+const SWITCH_HINT = 'Change it any time with /mic switch.'
+
+async function choose($: EngineInterface): Promise<Provider | undefined> {
+  const found = await available($)
+  const [only] = found
+
+  if (found.length === 1 && only !== undefined) {
+    await $.store.set(STORE_KEY, only)
+
+    return only
+  }
+
+  const question = found.includes('wispr')
+    ? 'Wispr Flow is installed. Which service should the mic use?'
+    : 'Which service should the mic use?'
+  const answer = await $.ui
+    .ask(
+      question,
+      found.map(provider => LABELS[provider]),
+    )
+    .catch(() => undefined)
+  const picked = found.find(provider => LABELS[provider] === answer)
+
+  if (picked !== undefined) {
+    await $.store.set(STORE_KEY, picked)
+  }
+
+  return picked
+}
+
+// Wispr Flow's own links to start and end its hands-free dictation: what is
+// left where no key could be pressed.
+const WISPR_START = 'wispr-flow://start-hands-free'
+const WISPR_STOP = 'wispr-flow://stop-hands-free'
+// A dictation started this long ago has ended by itself, however it did.
+const WISPR_LIMIT_MS = 10 * 60_000
+
+// When the mic last started Wispr Flow's dictation, while it has not been
+// told to stop: the next press of the mic then ends it.
+let wisprSince: number | undefined
+
+// The key presses that start and end Wispr Flow's hands-free dictation,
+// from the shortcuts its settings name:
+// - a hands-free shortcut of its own is pressed once, for either;
+// - else the dictation shortcut, where a double tap starts hands-free and
+//   one more press ends it.
+export const wisprTaps = (
+  shortcuts: WisprShortcuts,
+  isStart: boolean,
+): { keys: number[]; times: number } | undefined => {
+  if (shortcuts.handsFree !== null) {
+    return { keys: shortcuts.handsFree, times: 1 }
+  }
+
+  return shortcuts.pushToTalk === null
+    ? undefined
+    : { keys: shortcuts.pushToTalk, times: isStart ? 2 : 1 }
+}
+
+// Starts or ends Wispr Flow's hands-free dictation. Its settings are read
+// at each press, so a shortcut changed there is the one pressed. Where they
+// name none, the hotkey in this mod's options is pressed, and where that
+// fails Wispr Flow's own link is opened. Answers whether it was told.
+async function tellWispr(
+  $: EngineInterface,
+  options: PluginOptions,
+  isStart: boolean,
+): Promise<boolean> {
+  const taps = wisprTaps(await readWisprShortcuts($), isStart)
+
+  if (taps !== undefined && (await pressKeys($, taps.keys, taps.times))) {
+    return true
+  }
+
+  const hotkey = textOption(options, 'wisprHotkey', 'ctrl+win+space').trim()
+
+  if (taps === undefined && hotkey !== '' && (await pressHotkey($, hotkey))) {
+    return true
+  }
+
+  return openLink($, isStart ? WISPR_START : WISPR_STOP, true)
+}
+
+// Starts a service. Answers what to tell the person: nothing where the
+// service is under way and shows that itself.
+async function start(
+  $: EngineInterface,
+  provider: Provider,
+  options: PluginOptions,
+): Promise<string> {
+  const { platform } = await getMachine($)
+
+  if (provider === 'builtin') {
+    await $.command.run({ command: 'voice' })
+
+    return 'Claude Code voice started.'
+  }
+
+  if (provider === 'wispr') {
+    const now = await $.clock.now()
+
+    // Under way: this press ends it, and Wispr Flow puts the text in.
+    if (wisprSince !== undefined && now - wisprSince < WISPR_LIMIT_MS) {
+      wisprSince = undefined
+      await showListening($, false)
+
+      return (await tellWispr($, options, false))
+        ? ''
+        : 'Wispr Flow could not be told to stop. End the dictation in Wispr Flow itself.'
+    }
+
+    // First the app itself: it is started when it is not running.
+    if ((await launchWispr($)) === 'missing') {
+      return 'Wispr Flow was not found on this machine. Run /mic setup, or /mic switch to pick another service.'
+    }
+
+    if (await tellWispr($, options, true)) {
+      wisprSince = now
+      await showListening($, true)
+
+      // Nothing to say: Wispr Flow shows that it listens.
+      return ''
+    }
+
+    return 'Wispr Flow could not be started from here: no shortcut was found in its settings. Set one in Wispr Flow, then press the mic again.'
+  }
+
+  // The system's own: on Windows the mod listens itself, keeps what was
+  // said as text and puts that into the prompt box.
+  if (platform === 'windows') {
+    return listenAndFill($)
+  }
+
+  if (platform === 'mac') {
+    // Nothing to say where it started: the Mac shows that it listens.
+    return (await startDictation($))
+      ? ''
+      : 'Press your dictation key to speak. For the mic to start it itself, allow your terminal under Privacy & Security > Accessibility.'
+  }
+
+  return 'No system dictation found here. Try /mic switch to pick another service.'
+}
+
+// True while a listening is under way; a press of the mic then ends it.
+let isListening = false
+
+// The same, where the mic button reads it to show a pause mark meanwhile.
+const listening = atom(
+  { plugin: '1up', key: 'listening' } as const,
+  false,
+  { shape: 'listening-1' },
+)
+
+async function showListening($: EngineInterface, isOn: boolean): Promise<void> {
+  await update($, listening, () => isOn).catch(() => undefined)
+}
+
+// What was said as it goes into the box: a blank ahead where it would
+// otherwise run into the word before the caret.
+export const spoken = (said: string, before: string): string =>
+  before !== '' && !/\s$/.test(before) ? ` ${said}` : said
+
+// Listens, keeps what was said as text, and puts it in the prompt box where
+// the caret is. A second call while it listens ends the listening.
+async function listenAndFill($: EngineInterface): Promise<string> {
+  if (isListening) {
+    await $.fs.write(await speechStopFile($), 'stop').catch(() => undefined)
+
+    return 'Mic: stopping.'
+  }
+
+  isListening = true
+  await showListening($, true)
+  $.ui.toast('Mic: listening. Speak; it ends when you pause, or press the mic again.')
+
+  try {
+    const heard = await listenForSpeech($, 60)
+
+    if (heard === undefined) {
+      return (await pressHotkey($, 'win+h'))
+        ? 'Mic: could not listen by itself, so Windows voice typing was opened instead.'
+        : 'Mic: no speech recognizer could be started on this machine.'
+    }
+
+    if (heard.text === '') {
+      return 'Mic: heard nothing.'
+    }
+
+    const box = await $.prompt.read().catch(() => ({ text: '', cursor: 0 }))
+    const filled = await $.prompt.fill({
+      text: spoken(heard.text, box.text.slice(0, box.cursor)),
+      mode: 'insert',
+    })
+    const words = heard.text.split(' ').length
+
+    return filled.isFilled
+      ? `Mic: added ${words} word${words === 1 ? '' : 's'} to the prompt.`
+      : `Mic: heard "${heard.text}" but the prompt could not take it.`
+  } finally {
+    isListening = false
+    await showListening($, false)
+  }
+}
+
+// Why a service did not start, as far as the failure says: short, in brackets.
+export const whyNot = (error: unknown): string => {
+  const said = (error instanceof Error ? error.message : String(error ?? ''))
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  if (said === '') {
+    return ''
+  }
+
+  return ` (${said.length <= 120 ? said : `${said.slice(0, 119)}…`})`
+}
+
+// Starts dictation with the service the person chose, asking once which.
+export async function dictate(
+  $: EngineInterface,
+  options: PluginOptions,
+): Promise<string> {
+  const stored = await $.store.get(STORE_KEY).catch(() => undefined)
+  const found = await available($)
+  const isSettled = isProvider(stored) && found.includes(stored)
+  const provider = isSettled ? stored : await choose($)
+
+  if (provider === undefined) {
+    return 'Mic: no service chosen.'
+  }
+
+  // The first time a service is settled on, a word on how to change it.
+  if (!isSettled) {
+    $.ui.toast(
+      found.length === 1
+        ? `Mic: using ${LABELS[provider]}, the only dictation service found here. ${SWITCH_HINT}`
+        : `Mic: using ${LABELS[provider]}. ${SWITCH_HINT}`,
+    )
+  }
+
+  const said = await start($, provider, options).catch(async error => {
+    const reason = whyNot(error)
+
+    // A service that will not start gives way to the system's own, which
+    // is kept as the choice from then on.
+    if (provider === 'system') {
+      return `Mic: ${LABELS.system} did not start${reason}.`
+    }
+
+    await $.store.set(STORE_KEY, 'system').catch(() => undefined)
+
+    const fallback = await start($, 'system', options).catch(
+      () => `${LABELS.system} did not start either.`,
+    )
+
+    return `Mic: ${LABELS[provider]} did not start${reason}. Switched to ${LABELS.system}. ${fallback}`
+  })
+
+  // A service under way shows that itself; only what went wrong is said.
+  if (said !== '') {
+    $.ui.toast(said)
+  }
+
+  return said
+}
+
+// The dictation services this machine has and the one in use, for the menu.
+export async function micStatus($: EngineInterface): Promise<{
+  services: { id: string; label: string }[]
+  service: string | null
+}> {
+  const found = await available($)
+  const stored = await $.store.get(STORE_KEY).catch(() => undefined)
+
+  return {
+    services: found.map(id => ({ id, label: LABELS[id] })),
+    service: isProvider(stored) && found.includes(stored) ? stored : null,
+  }
+}
+
+// Sets the service by its id. Answers false for an id that names none.
+export async function setMicService(
+  $: EngineInterface,
+  id: string,
+): Promise<boolean> {
+  if (!isProvider(id)) {
+    return false
+  }
+
+  await $.store.set(STORE_KEY, id)
+
+  return true
+}
+
+export async function startMic($: EngineInterface): Promise<void> {
+  await $.command.register({
+    name: 'mic',
+    description: 'Dictate into the prompt, or choose the dictation service',
+    argumentHint: '[switch | setup | wispr | system | builtin]',
+    immediate: true,
+  })
+
+  // No listening outlives a reload of the mod, so the mark is put back.
+  wisprSince = undefined
+  await showListening($, false)
+}
+
+export const registerMic = (on: On, options: PluginOptions): void => {
+  on('command.run', { command: 'mic' }, async ($, e) => {
+    const wanted = e.args.trim().toLowerCase()
+
+    // `/mic setup` shows how to get Wispr Flow going, a button to each step.
+    if (wanted === 'setup') {
+      return (await openSetup($).catch(() => false))
+        ? {}
+        : {
+            text: await setupTextHere(
+              $,
+              textOption(options, 'micKey', 'alt+d').trim(),
+            ),
+            isTextDisplayOnly: true,
+          }
+    }
+
+    // `/mic switch` picks the service again.
+    if (wanted === 'switch') {
+      const found = await available($)
+      const before = await $.store.get(STORE_KEY).catch(() => undefined)
+
+      if (found.length === 1) {
+        return {
+          text: `Mic: ${LABELS[found[0] ?? 'system']} is the only dictation service found on this machine.`,
+          isTextDisplayOnly: true,
+        }
+      }
+
+      await $.store.delete(STORE_KEY)
+      const picked = await choose($)
+
+      // Nothing picked: the service in use before stays.
+      if (picked === undefined && isProvider(before)) {
+        await $.store.set(STORE_KEY, before)
+      }
+
+      return {
+        text:
+          picked === undefined
+            ? isProvider(before)
+              ? `Mic: still using ${LABELS[before]}.`
+              : 'Mic: no service chosen.'
+            : `Mic: using ${LABELS[picked]}. ${SWITCH_HINT}`,
+        isTextDisplayOnly: true,
+      }
+    }
+
+    if (isProvider(wanted)) {
+      const found = await available($)
+
+      if (!found.includes(wanted)) {
+        return {
+          text: `Mic: ${LABELS[wanted]} is not available on this machine.`,
+          isTextDisplayOnly: true,
+        }
+      }
+
+      await $.store.set(STORE_KEY, wanted)
+
+      return {
+        text: `Mic: using ${LABELS[wanted]}. ${SWITCH_HINT}`,
+        isTextDisplayOnly: true,
+      }
+    }
+
+    // Listening can take a minute, so the command starts it and answers at
+    // once; what comes of it is said in a toast.
+    void dictate($, options).catch(() => undefined)
+
+    return {}
+  })
+}
