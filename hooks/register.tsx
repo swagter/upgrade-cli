@@ -202,8 +202,15 @@ export const register: Register = (on, options) => {
 
     const isSmall = hasFineGlyphs()
 
+    // A blank row above, so the words before it do not sit on its head: a
+    // row is four of the small mascot's pixels.
     return (
-      <Box flexDirection="row" columnGap={1} alignItems="flex-end">
+      <Box
+        flexDirection="row"
+        columnGap={1}
+        alignItems="flex-end"
+        marginTop={1}
+      >
         <Client
           key="mascot"
           module="./client/mascot.tsx"
