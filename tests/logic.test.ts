@@ -9,6 +9,9 @@ import {
   tokensText,
 } from '../hooks/features/agents'
 import { tabAction } from '../hooks/client/tabkeys'
+import { clockText, frameAt, FRAMES, secondsAt } from '../hooks/client/working'
+import { lightOf, withFiles } from '../hooks/features/agents'
+import { LINK_RULE } from '../hooks/features/rules'
 import { keyName, parseChord } from '../hooks/lib/format'
 import { typedCommand } from '../hooks/features/instant'
 import { placesFrom } from '../hooks/lib/os'
@@ -873,4 +876,76 @@ test('a shortcut is named as the keyboard in front of the person names it', () =
   expect(keyName('option+a', false)).toBe('alt+a')
   expect(keyName('ctrl+shift+g', true)).toBe('ctrl+shift+g')
   expect(keyName('', true)).toBe('')
+})
+
+const agentRow = (id: string, status: string) => ({
+  id,
+  name: id,
+  type: 'general-purpose',
+  status,
+  label: '',
+  model: '',
+  effort: '',
+  startTime: 0,
+  tokens: 0,
+  window: 0,
+  cwd: '/work',
+})
+
+test('the agents button is yellow for news, green for work, else plain', () => {
+  const list = [agentRow('a1', 'running'), agentRow('a2', 'completed')]
+
+  expect(lightOf(list, ['a2'])).toBe('attention')
+  expect(lightOf(list, [])).toBe('working')
+  expect(lightOf([agentRow('a2', 'completed')], [])).toBe('')
+  // News about a tab that is gone lights nothing.
+  expect(lightOf([agentRow('a2', 'completed')], ['a9'])).toBe('')
+  expect(lightOf([], [])).toBe('')
+})
+
+test('a task names the files it carries, for the agent to read', () => {
+  expect(withFiles('Sum it up', [])).toBe('Sum it up')
+
+  const task = withFiles('Sum it up', [
+    { path: '/work/notes.md', size: 2048 },
+    { path: '/work/shot.png', size: 10 },
+  ])
+
+  expect(task.startsWith('Sum it up\n\nAttached files')).toBe(true)
+  expect(task).toContain('- /work/notes.md (2 KB)')
+  expect(task).toContain('- /work/shot.png (10 B)')
+  expect(task).toContain('Read tool')
+})
+
+test('the working mark turns up and back down, and its seconds count on', () => {
+  const span = FRAMES.length * 2 - 2
+  const turn = Array.from({ length: span + 1 }, (_, tick) => frameAt(tick))
+
+  expect(turn[0]).toBe(FRAMES[0])
+  expect(turn[FRAMES.length - 1]).toBe(FRAMES[FRAMES.length - 1])
+  // Back down the same way, and round to the start with no jump.
+  expect(turn[FRAMES.length]).toBe(FRAMES[FRAMES.length - 2])
+  expect(turn[span]).toBe(FRAMES[0])
+  // Each step is to a neighbouring mark.
+  for (let tick = 0; tick < span; tick += 1) {
+    const here = FRAMES.indexOf(frameAt(tick) as (typeof FRAMES)[number])
+    const there = FRAMES.indexOf(frameAt(tick + 1) as (typeof FRAMES)[number])
+
+    expect(Math.abs(here - there)).toBe(1)
+  }
+
+  // Told 27 seconds at tick 10: a second on for every 1000 ms of ticks.
+  expect(secondsAt(27, 10, 10)).toBe(27)
+  expect(secondsAt(27, 10, 18)).toBe(27)
+  expect(secondsAt(27, 10, 19)).toBe(28)
+  expect(clockText(27)).toBe('27s')
+  expect(clockText(61)).toBe('1m 1s')
+  expect(clockText(3720)).toBe('1h 2m')
+})
+
+test('the link rule asks for links to folders, websites and folders to fill', () => {
+  expect(LINK_RULE).toContain('file:///')
+  expect(LINK_RULE).toMatch(/website/i)
+  expect(LINK_RULE).toMatch(/put files or data into/)
+  expect(LINK_RULE).toMatch(/never make up/i)
 })

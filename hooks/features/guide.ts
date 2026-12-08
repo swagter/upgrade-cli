@@ -129,8 +129,10 @@ export const guideSections = (keys: GuideKeys): Section[] => [
       ['/agent-tabs', 'the same pane, under a second name'],
       ['left | right', 'in that pane: the tab before, the tab after'],
       ['1-9, n, Enter', 'jump to an agent, the first tab, the field to type in'],
-      ['in a tab', 'what the agent is doing, its answer, tell it, stop it'],
+      ['in a tab', 'what the agent is doing, its answer, tell it, stop it, close its tab'],
       ['first tab', 'type a task, Enter starts it; kind, model and effort are optional'],
+      ['mic, + file', 'beside the task: speak it, and give the agent files to read'],
+      ['button by ?', 'opens the pane while there are tabs: green at work, yellow has news'],
     ],
   },
   {

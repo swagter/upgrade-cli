@@ -6,6 +6,8 @@ export const C = {
   claude: '#D97757',
   blue: '#6A9BCC',
   red: '#D0604F',
+  green: '#4FBF67',
+  yellow: '#F2C037',
   ink: '#141413',
   tintDark: '#2B3545',
   tintLight: '#E3E8EF',

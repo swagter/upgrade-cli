@@ -3,13 +3,15 @@ import type {
   CommandRunResult,
   EngineInterface,
   On,
+  PluginOptions,
   RenderChildren,
 } from 'claude-code'
 
-import { C, isChord, parseChord } from '../lib/format'
+import { C, fileSize, isChord, parseChord } from '../lib/format'
 import { getAccent, getTint } from '../lib/look'
-import { getPlaces } from '../lib/os'
+import { getPlaces, pickFiles } from '../lib/os'
 import { NAME } from './guide'
+import { dictateInto, spoken } from './mic'
 
 // The agents pane: several agents started and watched from one place. A tab
 // to start one, and a tab for each agent, with what it is doing, what it
@@ -26,6 +28,10 @@ const UNSEEN_MS = 30 * 60_000
 const ABOUT = 'Run several agents and watch each in its own tab'
 const FEED_LINES = 14
 const ANSWER_LINES = 24
+// What a task can carry along, and how many closed tabs are remembered.
+const FILES_MOST = 10
+const FILE_MB_MOST = 25
+const CLEARED_MOST = 200
 
 export type AgentRow = {
   id: string
@@ -56,10 +62,30 @@ const agents = atom(
     held: '',
     efforts: {},
     tasks: {},
+    cleared: [],
+    unread: [],
+    draft: '',
+    files: [],
     now: 0,
     note: '',
   },
-  { shape: 'agents-3' },
+  { shape: 'agents-4' },
+)
+
+// What the agents button by the prompt shows: how many tabs there are, and
+// its light. The band above the prompt reads this and nothing else, so it
+// is drawn again only when one of the two changes.
+const badge = atom(
+  { plugin: '1up', key: 'agentsBadge' } as const,
+  { tabs: 0, light: '' },
+  { shape: 'badge-1' },
+)
+
+// True while the mic listens: the mic button beside the task shows it.
+const listening = atom(
+  { plugin: '1up', key: 'listening' } as const,
+  false,
+  { shape: 'listening-1' },
 )
 
 // The kinds Claude Code ships, in plain words.
@@ -196,6 +222,10 @@ const wanted = new Map<string, string>()
 let pending: { prompt: string; effort: (typeof EFFORTS)[number] } | undefined
 let timer: { cancel: () => void } | undefined
 let drawnAt = 0
+// Whether the pane is on screen, as far as the mod has heard.
+let isOpen = false
+// What the task field holds, as it was last typed or spoken into.
+let taskText = ''
 // A reload empties the maps above: the tabs kept in the state fill them again.
 let isSeeded = false
 
@@ -224,8 +254,45 @@ async function loadKinds($: EngineInterface): Promise<string[]> {
   return kinds
 }
 
+// One look or change at a time: a look that began before a change would
+// otherwise write what it saw over it.
+let line: Promise<unknown> = Promise.resolve()
+
+function inLine<T>(work: () => Promise<T>): Promise<T> {
+  const run = line.then(work, work)
+
+  line = run.catch(() => undefined)
+
+  return run
+}
+
+// The light on the agents button: yellow where a tab has news nobody has
+// looked at yet, else green while an agent works, else none.
+export const lightOf = (
+  list: readonly AgentRow[],
+  unread: readonly string[],
+): '' | 'working' | 'attention' =>
+  list.some(one => unread.includes(one.id))
+    ? 'attention'
+    : list.some(one => isActive(one.status))
+      ? 'working'
+      : ''
+
+async function showBadge(
+  $: EngineInterface,
+  list: readonly AgentRow[],
+  unread: readonly string[],
+): Promise<void> {
+  const next = { tabs: list.length, light: lightOf(list, unread) }
+  const now = await read($, badge)
+
+  if (now.tabs !== next.tabs || now.light !== next.light) {
+    await update($, badge, () => next)
+  }
+}
+
 // Looks at the agents again, and at the one whose tab is shown more closely.
-async function refresh($: EngineInterface): Promise<void> {
+async function look($: EngineInterface): Promise<void> {
   const before = await read($, agents)
 
   if (!isSeeded) {
@@ -238,8 +305,20 @@ async function refresh($: EngineInterface): Promise<void> {
 
   const found = await $.agent.list().catch(() => [])
   const live = new Set(found.map(one => one.id))
+  const cleared = new Set(before.cleared)
+  const revived: string[] = []
 
   for (const one of found) {
+    // A closed tab stays closed, until its agent is at work again.
+    if (cleared.has(one.id)) {
+      if (!isActive(one.status)) {
+        continue
+      }
+
+      cleared.delete(one.id)
+      revived.push(one.id)
+    }
+
     seen.set(one.id, {
       id: one.id,
       name: firstLine(one.name ?? one.description, 40) || one.type,
@@ -255,6 +334,10 @@ async function refresh($: EngineInterface): Promise<void> {
     })
   }
 
+  for (const id of cleared) {
+    seen.delete(id)
+  }
+
   // One the engine no longer lists has ended, however it stood last.
   for (const [id, row] of seen) {
     if (!live.has(id) && isActive(row.status)) {
@@ -263,12 +346,33 @@ async function refresh($: EngineInterface): Promise<void> {
   }
 
   const list = [...seen.values()].sort((a, b) => a.startTime - b.startTime)
-  const tab = list.some(one => one.id === before.tab) ? before.tab : NEW
+  const ids = new Set(list.map(one => one.id))
+  const was = new Map(before.list.map(row => [row.id, row.status]))
+  // News: an agent started from the pane that was at work and no longer is.
+  const ended = list
+    .filter(
+      row =>
+        before.tasks[row.id] !== undefined &&
+        isActive(was.get(row.id) ?? '') &&
+        !isActive(row.status),
+    )
+    .map(row => row.id)
+  const tabOf = (now: string): string => (ids.has(now) ? now : NEW)
+  // Looked at: the tab that is on screen.
+  const unreadOf = (now: readonly string[], tab: string): string[] =>
+    [...new Set([...now, ...ended])].filter(
+      id => ids.has(id) && !(isOpen && tab === id),
+    )
+  const tab = tabOf(before.tab)
   const shown = list.find(one => one.id === tab)
-  let feed: string[] = []
-  let answer = ''
+  let feed = before.feed
+  let answer = before.answer
 
-  if (shown !== undefined) {
+  if (shown === undefined) {
+    feed = []
+    answer = ''
+  } else if (isOpen) {
+    // What it did and said is read only while somebody can see it.
     const rows = await $.session
       .messages({ agentId: shown.id, last: FEED_LINES })
       .catch(() => undefined)
@@ -291,35 +395,56 @@ async function refresh($: EngineInterface): Promise<void> {
     list,
     feed,
     answer,
+    unread: unreadOf(before.unread, tab),
+    cleared: before.cleared.filter(id => !revived.includes(id)),
     // The clock moves the times shown, so it is kept still when nothing runs.
     now: isLive || before.now === 0 ? await $.clock.now() : before.now,
   }
 
   if (JSON.stringify(after) !== JSON.stringify(before)) {
     // Only what was looked at: a choice made meanwhile stays.
-    await update($, agents, state => ({
-      ...state,
-      tab: after.tab,
-      list: after.list,
-      feed: after.feed,
-      answer: after.answer,
-      now: after.now,
-    }))
+    await update($, agents, state => {
+      const tabNow = tabOf(state.tab)
+
+      return {
+        ...state,
+        tab: tabNow,
+        list: after.list,
+        feed: after.feed,
+        answer: after.answer,
+        unread: unreadOf(state.unread, tabNow),
+        cleared: state.cleared.filter(id => !revived.includes(id)),
+        now: after.now,
+      }
+    })
   }
+
+  await showBadge($, list, (await read($, agents)).unread)
+}
+
+function refresh($: EngineInterface): Promise<void> {
+  return inLine(() => look($))
 }
 
 async function tick($: EngineInterface): Promise<void> {
-  if ((await $.clock.now()) - drawnAt > UNSEEN_MS) {
-    timer?.cancel()
-    timer = undefined
-
-    return
+  // A close that went unheard: not drawn for a long while is not open.
+  if (isOpen && (await $.clock.now()) - drawnAt > UNSEEN_MS) {
+    isOpen = false
   }
 
   await refresh($)
+
+  // Nothing on screen and nothing at work: nothing to look for.
+  const isBusy = (await read($, agents)).list.some(one => isActive(one.status))
+
+  if (!isOpen && !isBusy) {
+    timer?.cancel()
+    timer = undefined
+  }
 }
 
-// Keeps looking for as long as the pane is shown.
+// Keeps looking for as long as the pane is shown or an agent is at work:
+// the button by the prompt carries their light while the pane is closed.
 function watch($: EngineInterface): void {
   if (timer !== undefined) {
     return
@@ -339,17 +464,24 @@ async function focusKeys($: EngineInterface): Promise<void> {
   await $.ui.focus({ requestId: PANE, key: KEYS }).catch(() => undefined)
 }
 
+async function focusTask($: EngineInterface): Promise<void> {
+  await $.ui.focus({ requestId: PANE, key: 'task' }).catch(() => undefined)
+}
+
+// The first tab is for typing a task; an agent's is for moving about.
+async function focusShown($: EngineInterface): Promise<void> {
+  if ((await read($, agents)).tab === NEW) {
+    await focusTask($)
+  } else {
+    await focusKeys($)
+  }
+}
+
 async function showTab($: EngineInterface, tab: string): Promise<void> {
   await update($, agents, state => ({ ...state, tab, note: '' }))
   await refresh($)
   watch($)
-
-  // The first tab is for typing a task; an agent's is for moving about.
-  if ((await read($, agents)).tab === NEW) {
-    await $.ui.focus({ requestId: PANE, key: 'task' }).catch(() => undefined)
-  } else {
-    await focusKeys($)
-  }
+  await focusShown($)
 }
 
 // A key the pane's strip heard: the tab beside this one, a tab by its
@@ -388,6 +520,81 @@ async function moveTab($: EngineInterface, step: number): Promise<void> {
   )
 }
 
+// The task as the agent reads it: the files attached to it are named, for
+// the agent to read first.
+export const withFiles = (
+  task: string,
+  files: readonly { path: string; size: number }[],
+): string =>
+  files.length === 0
+    ? task
+    : `${task}\n\nAttached files: read each one with the Read tool before you start.\n${files
+        .map(file => `- ${file.path} (${fileSize(file.size)})`)
+        .join('\n')}`
+
+// The mic beside the task field. What is said lands in the field.
+async function putTask($: EngineInterface, said: string): Promise<boolean> {
+  const next = `${taskText}${spoken(said, taskText)}`
+
+  taskText = next
+  await update($, agents, state => ({ ...state, draft: next }))
+  await focusTask($)
+
+  return true
+}
+
+async function speakTask(
+  $: EngineInterface,
+  options: PluginOptions,
+): Promise<void> {
+  const said = await dictateInto(
+    $,
+    options,
+    () => focusTask($),
+    heard => putTask($, heard),
+  ).catch(() => 'The mic could not be started.')
+
+  // Only what went wrong is said.
+  await say($, said)
+}
+
+// The file picker beside the task field: what is chosen goes with the task.
+async function attachToTask($: EngineInterface): Promise<void> {
+  const picked = await pickFiles($, 'Attach files for the agent').catch(
+    () => [],
+  )
+  const state = await read($, agents)
+  const added: { path: string; name: string; size: number }[] = []
+  const skipped: string[] = []
+
+  for (const path of picked) {
+    const name = path.split(/[\\/]/).pop() ?? path
+
+    if ([...state.files, ...added].some(file => file.path === path)) {
+      continue
+    }
+
+    const stat = await $.fs.stat(path).catch(() => undefined)
+
+    if (stat === undefined || stat.kind !== 'file') {
+      skipped.push(`${name} is not a file`)
+    } else if (stat.size > FILE_MB_MOST * 1_048_576) {
+      skipped.push(`${name} is over ${FILE_MB_MOST} MB`)
+    } else if (state.files.length + added.length >= FILES_MOST) {
+      skipped.push(`${name} is past the ${FILES_MOST} file limit`)
+    } else {
+      added.push({ path, name, size: stat.size })
+    }
+  }
+
+  await update($, agents, now => ({
+    ...now,
+    files: [...now.files, ...added],
+    note: skipped.length === 0 ? '' : `Left out: ${skipped.join(', ')}.`,
+  }))
+  await focusTask($)
+}
+
 // Starts an agent on a task, in the background, and shows its tab.
 async function startAgent($: EngineInterface, task: string): Promise<void> {
   const prompt = task.trim()
@@ -403,13 +610,14 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
   const description = firstLine(prompt.split(/\s+/).slice(0, 6).join(' '), 40)
   const model = MODEL_NAMES.find(one => one === state.model)
   const effort = EFFORTS.find(one => one === state.effort)
+  const full = withFiles(prompt, state.files)
   // Starting an agent takes no effort, so the one chosen waits here for the
   // agent's first turn, which names the agent it belongs to.
-  pending = effort === undefined ? undefined : { prompt, effort }
+  pending = effort === undefined ? undefined : { prompt: full, effort }
 
   const started: { deny?: string; agentId?: string } = await $.agent
     .spawn({
-      prompt,
+      prompt: full,
       description,
       subagentType: state.kind,
       ...(model === undefined ? {} : { model }),
@@ -450,11 +658,23 @@ async function startAgent($: EngineInterface, task: string): Promise<void> {
   }
 
   pending = undefined
+  taskText = ''
+
+  const carried =
+    state.files.length === 0
+      ? ''
+      : ` (+${state.files.length} file${state.files.length === 1 ? '' : 's'})`
+
   await update($, agents, now => ({
     ...now,
     tab: id ?? now.tab,
     held: now.held === prompt ? '' : now.held,
-    tasks: id === undefined ? now.tasks : { ...now.tasks, [id]: prompt },
+    draft: '',
+    files: [],
+    tasks:
+      id === undefined
+        ? now.tasks
+        : { ...now.tasks, [id]: `${prompt}${carried}` },
     efforts:
       id === undefined || effort === undefined
         ? now.efforts
@@ -475,6 +695,10 @@ export async function agentTurnBegan(
   agentId: string,
   text: string,
 ): Promise<void> {
+  // Any agent at work lights the button by the prompt, the pane open or not.
+  watch($)
+  void refresh($).catch(() => undefined)
+
   if (pending === undefined || text.trim() !== pending.prompt) {
     return
   }
@@ -546,17 +770,55 @@ async function stopAgent($: EngineInterface, id: string): Promise<void> {
   await refresh($)
 }
 
-// Takes the agents that have ended out of the tabs.
-async function clearEnded($: EngineInterface): Promise<void> {
-  for (const [id, row] of seen) {
-    if (!isActive(row.status) && row.status !== 'idle') {
+// Closes tabs for good: the engine may go on listing their agents, so the
+// ones closed are remembered. A closed agent that works again gets its tab
+// back.
+async function closeTabs(
+  $: EngineInterface,
+  ids: readonly string[],
+): Promise<void> {
+  const gone = new Set(ids)
+  const without = (by: Record<string, string>): Record<string, string> =>
+    Object.fromEntries(Object.entries(by).filter(([id]) => !gone.has(id)))
+
+  await inLine(async () => {
+    for (const id of ids) {
       seen.delete(id)
       answers.delete(id)
+      mine.delete(id)
+      wanted.delete(id)
     }
-  }
 
-  await refresh($)
-  await say($, 'Cleared.')
+    await update($, agents, now => ({
+      ...now,
+      cleared: [...now.cleared.filter(id => !gone.has(id)), ...ids].slice(
+        -CLEARED_MOST,
+      ),
+      unread: now.unread.filter(id => !gone.has(id)),
+      tasks: without(now.tasks),
+      efforts: without(now.efforts),
+    }))
+    await look($)
+  })
+  await say(
+    $,
+    ids.length === 0
+      ? 'Nothing to close: every agent is still at work.'
+      : ids.length === 1
+        ? 'Closed.'
+        : `Closed ${ids.length} tabs.`,
+  )
+  await focusShown($)
+}
+
+// Closes the tab of every agent that is not at work.
+async function clearEnded($: EngineInterface): Promise<void> {
+  const { list } = await read($, agents)
+
+  await closeTabs(
+    $,
+    list.filter(row => !isActive(row.status)).map(row => row.id),
+  )
 }
 
 // Heard at the end of every turn: an agent's is its answer.
@@ -577,10 +839,21 @@ export async function agentTurnDone(
     answers.delete(id)
   }
 
-  if (timer !== undefined) {
-    // The pane is open: its tab shows the answer.
-    await refresh($)
-  } else if (mine.has(agentId)) {
+  // An answer to a task given in the pane is news, until its tab is seen.
+  const state = await read($, agents)
+  const isMine = state.tasks[agentId] !== undefined
+  const isSeen = isOpen && state.tab === agentId
+
+  if (isMine && !isSeen && !state.unread.includes(agentId)) {
+    await update($, agents, now => ({
+      ...now,
+      unread: [...now.unread.filter(id => id !== agentId), agentId],
+    }))
+  }
+
+  await refresh($)
+
+  if (!isOpen && isMine) {
     $.ui.toast(
       `Agent done: ${seen.get(agentId)?.name ?? 'an agent'}. /agents shows its answer.`,
     )
@@ -596,6 +869,7 @@ export async function openAgents($: EngineInterface): Promise<boolean> {
     kinds: kinds ?? state.kinds,
     note: '',
   }))
+  isOpen = true
   await refresh($)
   drawnAt = await $.clock.now()
   watch($)
@@ -636,18 +910,25 @@ export async function startAgents($: EngineInterface): Promise<void> {
     description: ABOUT,
     immediate: true,
   })
+
+  // Agents already at work (the mod was loaded again meanwhile) light the
+  // button by the prompt from the start.
+  await refresh($).catch(() => undefined)
+
+  if ((await read($, agents)).list.some(one => isActive(one.status))) {
+    watch($)
+  }
 }
 
-export const registerAgents = (on: On): void => {
+export const registerAgents = (on: On, options: PluginOptions): void => {
   on('command.run', { command: 'agents' }, async ($, e, next) =>
     (await openAgents($).catch(() => false)) ? {} : next(e),
   )
   on('command.run', { command: 'agent-tabs' }, $ => runAgents($))
 
-  // Closed: nothing is looked at until it opens again.
+  // Closed: the looking goes on only while an agent is at work.
   on('ui.close', { id: PANE }, ($, e, next) => {
-    timer?.cancel()
-    timer = undefined
+    isOpen = false
 
     return next(e)
   })
@@ -688,9 +969,11 @@ export const registerAgents = (on: On): void => {
     // The strip that hears the keys is the terminal's.
     const terminal = e.surface === 'terminal' ? $.ui.resolve(e) : undefined
     const state = await read($, agents)
+    const isListening = await read($, listening).catch(() => false)
     const accent = getAccent()
     const tint = getTint()
 
+    isOpen = true
     drawnAt = await $.clock.now().catch(() => drawnAt)
 
     // A press has ten seconds; the work goes on behind it.
@@ -700,10 +983,16 @@ export const registerAgents = (on: On): void => {
     const colorOf = (status: string): string =>
       isActive(status) ? accent : status === 'failed' ? C.red : C.blue
 
-    const tab = (id: string, label: string, status?: string) => (
+    // A tab with news nobody has looked at yet is yellow.
+    const tab = (
+      id: string,
+      label: string,
+      status?: string,
+      isUnread = false,
+    ) => (
       <Button key={`tab:${id}`} plain onPress={press(() => showTab($, id))}>
         <Text
-          color={state.tab === id ? C.ink : accent}
+          color={state.tab === id ? C.ink : isUnread ? C.yellow : accent}
           backgroundColor={state.tab === id ? accent : tint}
           bold={state.tab === id}
         >
@@ -746,6 +1035,27 @@ export const registerAgents = (on: On): void => {
       </Box>
     )
 
+    // The line that moves while an agent works: its mark turns and its
+    // seconds count on by themselves, between two looks of the pane.
+    const workStrip = (
+      Client: NonNullable<typeof terminal>['Client'],
+      id: string,
+      text: string,
+      seconds: number,
+      detail: string,
+    ) => (
+      <Box paddingLeft={2}>
+        <Client
+          key={`working:${id}`}
+          module="../client/working.tsx"
+          props={{ id, color: accent, text, seconds, detail }}
+          height={1}
+        />
+      </Box>
+    )
+    const secondsOf = (row: AgentRow): number =>
+      Math.max(0, Math.floor((state.now - row.startTime) / 1000))
+
     const timeOf = (row: AgentRow): string =>
       `${row.status}${isActive(row.status) ? ` ${elapsed(state.now - row.startTime)}` : ''}`
 
@@ -765,19 +1075,60 @@ export const registerAgents = (on: On): void => {
                 background, in a tab of its own, while you carry on.
               </Text>
             </Box>
-            <Box paddingLeft={2}>
-              <Input
-                key="task"
-                label="Task:"
-                placeholder="for example: find where the login form is checked"
-                value=""
-                submitLabel="start"
-                autoFocus
-                onSubmit={typed => {
-                  void startAgent($, typed).catch(() => undefined)
-                }}
-              />
+            <Box paddingLeft={2} flexDirection="row" columnGap={1}>
+              {action(
+                'task:mic',
+                isListening ? '■ stop' : 'mic',
+                press(() => speakTask($, options)),
+              )}
+              {action('task:attach', '+ file', press(() => attachToTask($)))}
+              <Box flexGrow={1}>
+                <Input
+                  key="task"
+                  label="Task:"
+                  placeholder="for example: find where the login form is checked"
+                  value={state.draft}
+                  submitLabel="start"
+                  autoFocus
+                  onInput={typed => {
+                    taskText = typed
+                  }}
+                  onSubmit={typed => {
+                    void startAgent($, typed).catch(() => undefined)
+                  }}
+                />
+              </Box>
             </Box>
+            {isListening && (
+              <Box paddingLeft={2}>
+                <Text dimColor>
+                  listening: speak, it ends when you pause or press stop
+                </Text>
+              </Box>
+            )}
+            {state.files.length > 0 && (
+              <Box paddingLeft={2} flexDirection="row" columnGap={1} flexWrap="wrap">
+                {state.files.map(file => (
+                  <Button
+                    key={`file:${file.path}`}
+                    plain
+                    onPress={press(() =>
+                      update($, agents, now => ({
+                        ...now,
+                        files: now.files.filter(one => one.path !== file.path),
+                      })),
+                    )}
+                  >
+                    <Text color={C.blue} backgroundColor={tint}>
+                      {` ▪ ${file.name} `}
+                    </Text>
+                    <Text dimColor backgroundColor={tint}>
+                      {`${fileSize(file.size)} ✕ `}
+                    </Text>
+                  </Button>
+                ))}
+              </Box>
+            )}
           </Box>
           <Box flexDirection="row" columnGap={1} marginTop={1}>
             <Text dimColor>■ OPTIONS</Text>
@@ -864,6 +1215,24 @@ export const registerAgents = (on: On): void => {
                 <Text dimColor>{isActive(row.status) ? firstLine(row.label, 60) : ''}</Text>
               </Box>
             ))}
+            {running > 0 &&
+              terminal !== undefined &&
+              workStrip(
+                terminal.Client,
+                'all',
+                `${running} agent${running === 1 ? '' : 's'} working`,
+                Math.max(
+                  ...state.list
+                    .filter(one => isActive(one.status))
+                    .map(secondsOf),
+                ),
+                '',
+              )}
+            {state.list.some(one => !isActive(one.status)) && (
+              <Box paddingLeft={2} marginTop={1}>
+                {action('clear', 'Close finished tabs', press(() => clearEnded($)))}
+              </Box>
+            )}
           </Box>
         </Box>
       )
@@ -878,7 +1247,10 @@ export const registerAgents = (on: On): void => {
         (state.efforts[row.id] ?? row.effort) === ''
           ? ''
           : `${state.efforts[row.id] ?? row.effort} effort`,
-        timeOf(row),
+        // At work, the moving line under this one carries the time.
+        isActive(row.status) && terminal !== undefined
+          ? row.status
+          : timeOf(row),
         row.tokens > 0 ? tokensText(row.tokens, row.window) : '',
       ].filter(part => part !== '')
 
@@ -895,12 +1267,22 @@ export const registerAgents = (on: On): void => {
               <Text>{firstLine(state.tasks[row.id] ?? '', 110)}</Text>
             </Box>
           )}
-          {isActive(row.status) && row.label.trim() !== '' && (
-            <Box paddingLeft={2} flexDirection="row" columnGap={1}>
-              <Text color={accent}>now</Text>
-              <Text>{firstLine(row.label, 110)}</Text>
-            </Box>
-          )}
+          {isActive(row.status) &&
+            (terminal !== undefined
+              ? workStrip(
+                  terminal.Client,
+                  row.id,
+                  firstLine(row.label, 90) ||
+                    (row.status === 'waiting' ? 'Waiting' : 'Working'),
+                  secondsOf(row),
+                  row.tokens > 0 ? tokensText(row.tokens, 0) : '',
+                )
+              : row.label.trim() !== '' && (
+                  <Box paddingLeft={2} flexDirection="row" columnGap={1}>
+                    <Text color={accent}>now</Text>
+                    <Text>{firstLine(row.label, 110)}</Text>
+                  </Box>
+                ))}
           <Box flexDirection="column" marginTop={1}>
             <Text color={accent} bold>
               ■ ACTIVITY
@@ -962,7 +1344,14 @@ export const registerAgents = (on: On): void => {
                   await $.ui.close({ id: PANE })
                 }),
               )}
-            {action('clear', 'Clear ended agents', press(() => clearEnded($)))}
+            {!isActive(row.status) &&
+              action(
+                'close',
+                'Close this tab',
+                press(() => closeTabs($, [row.id])),
+              )}
+            {state.list.some(one => !isActive(one.status)) &&
+              action('clear', 'Close finished tabs', press(() => clearEnded($)))}
           </Box>
         </Box>
       )
@@ -1000,7 +1389,12 @@ export const registerAgents = (on: On): void => {
         <Box flexDirection="row" columnGap={1} marginTop={1} flexWrap="wrap">
           {tab(NEW, '+ New')}
           {state.list.map((row, index) =>
-            tab(row.id, `${index + 1} ${firstLine(row.name, 18)}`, row.status),
+            tab(
+              row.id,
+              `${index + 1} ${firstLine(row.name, 18)}`,
+              row.status,
+              state.unread.includes(row.id),
+            ),
           )}
         </Box>
         {terminal === undefined ? (

@@ -1,6 +1,6 @@
 {
   "name": "1up",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "An 8-bit upgrade for Claude Code: attach files with a + button and chips, a mic button, the pixel mascot beside the working line, a usage meter, /font, /skill-manager, /agents tabs, /look colors, a soft chime after long tasks and a friendlier question dialog. /guide lists everything.",
   "author": {
     "name": "Jorg Cimperman",
@@ -25,6 +25,12 @@
       "type": "boolean",
       "title": "Controls under the prompt",
       "description": "Show the attach and mic controls, with their shortcuts, in the line under the prompt.",
+      "default": true
+    },
+    "linkRule": {
+      "type": "boolean",
+      "title": "Claude links folders and websites",
+      "description": "Tell Claude to write every output folder, website and folder it asks you to fill as a link you can click.",
       "default": true
     },
     "hideWhenAway": {

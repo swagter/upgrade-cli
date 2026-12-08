@@ -126,8 +126,20 @@ export type UpgradePackAgents = {
   // By agent: the effort chosen for it, and the task it was given.
   efforts: Record<string, string>
   tasks: Record<string, string>
+  // Tabs the person closed, and tabs with news they have not looked at.
+  cleared: string[]
+  unread: string[]
+  // The task field: what was spoken into it, and the files it carries.
+  draft: string
+  files: { path: string; name: string; size: number }[]
   now: number
   note: string
+}
+
+// The agents button by the prompt: how many tabs, and its light.
+export type UpgradePackAgentsBadge = {
+  tabs: number
+  light: '' | 'working' | 'attention'
 }
 
 // The Wispr Flow setup guide: whose steps it shows, and its last word.
@@ -147,6 +159,7 @@ declare module 'claude-code' {
       menu: Shaped<UpgradePackMenu>
       setup: Shaped<UpgradePackSetup>
       agents: Shaped<UpgradePackAgents>
+      agentsBadge: Shaped<UpgradePackAgentsBadge>
       prefs: Shaped<UpgradePackPrefs>
       usage: Shaped<UpgradePackUsage>
       ask: Shaped<UpgradePackAsk | null>

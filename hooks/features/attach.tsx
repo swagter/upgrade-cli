@@ -46,7 +46,7 @@ import {
   tagSpans,
 } from '../lib/links'
 import { isPicture, THUMB_SIDE, thumbRows } from '../lib/thumb'
-import { agentsKey } from './agents'
+import { agentsKey, openAgents } from './agents'
 import { isTurnRunning, runInstant, typedCommand } from './instant'
 import { hasDraft, setTyping } from './look'
 import { dictate } from './mic'
@@ -146,6 +146,13 @@ async function restoreFiles($: EngineInterface): Promise<void> {
     await update($, attachments, () => there)
   }
 }
+
+// The agents button: how many agent tabs there are, and its light.
+const agentsBadge = atom(
+  { plugin: '1up', key: 'agentsBadge' } as const,
+  { tabs: 0, light: '' },
+  { shape: 'badge-1' },
+)
 
 // How many files wait to be sent, as the band last drew them: a key has to
 // be answered at once, with no time to ask.
@@ -952,6 +959,12 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
     // Read while drawing, so the mic button changes as listening starts
     // and ends.
     const isListening = await read($, listening).catch(() => false)
+    // Read while drawing, so the agents button comes, goes and changes its
+    // light as the agents do.
+    const agentTabs = await read($, agentsBadge).catch(() => ({
+      tabs: 0,
+      light: '',
+    }))
 
     waiting = files.length
 
@@ -1003,6 +1016,8 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
       face: string,
       color: string,
       onPress: () => void,
+      // A dot in the button's last cell, in this color.
+      light?: string,
     ) => [
       <Text color={grey} inverse hover={{ scope: key, color }}>
         ▏
@@ -1017,6 +1032,11 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
         <Text color={color} backgroundColor={grey}>
           {face}
         </Text>
+        {light !== undefined && (
+          <Text color={light} backgroundColor={grey}>
+            ●
+          </Text>
+        )}
       </Button>,
       <Text color={grey} hover={{ scope: key, color }}>
         ▉
@@ -1054,6 +1074,29 @@ export const registerAttach = (on: On, options: PluginOptions): void => {
             {control('menu', 'menu and guide', ' ? ', ink, () => {
               void openMenu($, 'controls').catch(() => undefined)
             })}
+            {/* Next to it while there are agent tabs: green while one works,
+                yellow where one has news, no light when all is seen. */}
+            {agentTabs.tabs > 0 &&
+              control(
+                'agents',
+                agentTabs.light === 'attention'
+                  ? 'agents: one needs a look'
+                  : agentTabs.light === 'working'
+                    ? 'agents at work'
+                    : 'agents',
+                agentTabs.light === ''
+                  ? ` ${isFine ? '◫' : '≡'} `
+                  : ` ${isFine ? '◫' : '≡'}`,
+                ink,
+                () => {
+                  void openAgents($).catch(() => undefined)
+                },
+                agentTabs.light === 'attention'
+                  ? C.yellow
+                  : agentTabs.light === 'working'
+                    ? C.green
+                    : undefined,
+              )}
           </Box>
         )}
         {files.map((file, at) =>

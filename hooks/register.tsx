@@ -12,6 +12,7 @@ import {
   startHeld,
 } from './features/agents'
 import { registerAsk } from './features/ask'
+import { registerRules } from './features/rules'
 import { turnBegan, turnEnded } from './features/instant'
 import { registerAttach, startAttach } from './features/attach'
 import { chimeAfter, registerChime, startChime } from './features/chime'
@@ -177,7 +178,8 @@ export const register: Register = (on, options) => {
   registerChime(on, options)
   registerMenu(on, options)
   registerSetup(on, options)
-  registerAgents(on)
+  registerAgents(on, options)
+  registerRules(on, options)
   registerFont(on)
   registerSkills(on, options)
   registerAsk(on, options)

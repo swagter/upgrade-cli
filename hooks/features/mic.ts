@@ -319,18 +319,27 @@ async function showListening($: EngineInterface, isOn: boolean): Promise<void> {
 export const spoken = (said: string, before: string): string =>
   before !== '' && !/\s$/.test(before) ? ` ${said}` : said
 
-// Listens, keeps what was said as text, and puts it in the prompt box where
-// the caret is. A second call while it listens ends the listening.
-async function listenAndFill($: EngineInterface): Promise<string> {
+// Listens and keeps what was said as text, which `put` then places. A
+// second call while it listens ends the listening. Quiet, it says only what
+// went wrong.
+async function listenThen(
+  $: EngineInterface,
+  put: (text: string) => Promise<boolean>,
+  where: string,
+  isQuiet: boolean,
+): Promise<string> {
   if (isListening) {
     await $.fs.write(await speechStopFile($), 'stop').catch(() => undefined)
 
-    return 'Mic: stopping.'
+    return isQuiet ? '' : 'Mic: stopping.'
   }
 
   isListening = true
   await showListening($, true)
-  $.ui.toast('Mic: listening. Speak; it ends when you pause, or press the mic again.')
+
+  if (!isQuiet) {
+    $.ui.toast('Mic: listening. Speak; it ends when you pause, or press the mic again.')
+  }
 
   try {
     const heard = await listenForSpeech($, 60)
@@ -345,20 +354,72 @@ async function listenAndFill($: EngineInterface): Promise<string> {
       return 'Mic: heard nothing.'
     }
 
-    const box = await $.prompt.read().catch(() => ({ text: '', cursor: 0 }))
-    const filled = await $.prompt.fill({
-      text: spoken(heard.text, box.text.slice(0, box.cursor)),
-      mode: 'insert',
-    })
     const words = heard.text.split(' ').length
 
-    return filled.isFilled
-      ? `Mic: added ${words} word${words === 1 ? '' : 's'} to the prompt.`
-      : `Mic: heard "${heard.text}" but the prompt could not take it.`
+    if (!(await put(heard.text))) {
+      return `Mic: heard "${heard.text}" but ${where} could not take it.`
+    }
+
+    return isQuiet
+      ? ''
+      : `Mic: added ${words} word${words === 1 ? '' : 's'} to ${where}.`
   } finally {
     isListening = false
     await showListening($, false)
   }
+}
+
+// The same into the prompt box, where the caret is.
+async function listenAndFill($: EngineInterface): Promise<string> {
+  return listenThen(
+    $,
+    async said => {
+      const box = await $.prompt.read().catch(() => ({ text: '', cursor: 0 }))
+      const filled = await $.prompt.fill({
+        text: spoken(said, box.text.slice(0, box.cursor)),
+        mode: 'insert',
+      })
+
+      return filled.isFilled
+    },
+    'the prompt',
+    false,
+  )
+}
+
+// Dictation into a field of a pane. Claude Code's own voice writes into the
+// prompt box alone, so here the other services do the work: Wispr Flow where
+// it is the one chosen, else the system's. `focus` puts the keys in the
+// field, for the services that type there; `put` places what the mod heard
+// itself. Answers only what went wrong.
+export async function dictateInto(
+  $: EngineInterface,
+  options: PluginOptions,
+  focus: () => Promise<void>,
+  put: (text: string) => Promise<boolean>,
+): Promise<string> {
+  const stored = await $.store.get(STORE_KEY).catch(() => undefined)
+  const { platform } = await getMachine($)
+
+  await focus()
+
+  if (stored === 'wispr' && (await available($)).includes('wispr')) {
+    return start($, 'wispr', options).catch(
+      error => `Mic: ${LABELS.wispr} did not start${whyNot(error)}.`,
+    )
+  }
+
+  if (platform === 'windows') {
+    return listenThen($, put, 'the task', true)
+  }
+
+  if (platform === 'mac') {
+    return (await startDictation($))
+      ? ''
+      : 'Press your dictation key to speak: the field has the keys.'
+  }
+
+  return 'No dictation that can type into this field was found here.'
 }
 
 // Why a service did not start, as far as the failure says: short, in brackets.

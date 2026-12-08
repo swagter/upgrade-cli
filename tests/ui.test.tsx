@@ -447,7 +447,7 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   const told: string[] = []
   let status: 'running' | 'completed' = 'running'
 
-  mock.clock(on)
+  const clock = mock.clock(on)
   on('agent.spawn', (_$, e) => {
     // The kit hands the spawn over as the Agent tool's own call spells it.
     const sent = e as unknown as Record<string, unknown>
@@ -504,6 +504,9 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   expect(await pane.find({ key: 'tab:new' })).toBeDefined()
   expect(await pane.find({ key: 'kind:Explore' })).toBeDefined()
   expect(await pane.find({ key: 'tab:a1' })).toBeUndefined()
+  // Beside the task field: the mic, and the files a task can carry.
+  expect(await pane.find({ key: 'task:mic' })).toBeDefined()
+  expect(await pane.find({ key: 'task:attach' })).toBeDefined()
 
   await pane.press({ key: 'kind:Explore' })
   await pane.press({ key: 'effort:high' })
@@ -514,7 +517,11 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   ])
   // Its tab is there and shown: what it is doing, and each tool it used.
   expect(await pane.find({ key: 'tab:a1' })).toBeDefined()
-  expect(await pane.find({ type: 'Text', text: /Reading the query log/ })).toBeDefined()
+  // The line that moves while it works says what it is doing.
+  expect((await pane.find({ key: 'working:a1' }))?.props['props']).toMatchObject({
+    text: 'Reading the query log',
+    detail: '12k tokens',
+  })
   expect(await pane.find({ type: 'Text', text: /Grep SELECT/ })).toBeDefined()
   // What it was asked, and the effort chosen for it.
   expect(await pane.find({ type: 'Text', text: /^Find the slow query$/ })).toBeDefined()
@@ -540,6 +547,27 @@ test('the agents pane starts an agent and gives it a tab to watch and tell', asy
   expect(await pane.find({ key: 'task' })).toBeDefined()
   await pane.key({ key: '1' })
   expect(await pane.find({ key: 'tell' })).toBeDefined()
+
+  // The button by the prompt is there while there are tabs. All of it has
+  // been looked at, so it carries no light.
+  const band = await $.ui.mount({
+    ...BAND,
+    viewport: { columns: 120, rows: 40, isFullscreen: true },
+  })
+
+  expect(await band.find({ key: 'agents' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /^●$/ })).toBeUndefined()
+
+  // Closed, its tab stays closed, though the engine goes on listing it.
+  expect(await pane.find({ key: 'stop' })).toBeUndefined()
+  await pane.press({ key: 'close' })
+  expect(await pane.find({ key: 'tab:a1' })).toBeUndefined()
+  await clock.advance(6000)
+  expect(await pane.find({ key: 'tab:a1' })).toBeUndefined()
+  expect(await pane.find({ key: 'task' })).toBeDefined()
+  // No tabs: no button.
+  expect(await band.find({ key: 'agents' })).toBeUndefined()
+  await band.unmount()
   await pane.unmount()
 })
 

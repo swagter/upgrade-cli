@@ -36,7 +36,8 @@ Works on Windows, macOS and Linux. Made by [Jorg Cimperman](https://x.com/jorgci
 | **Usage meter** | Tokens spent and your 5-hour and week limits, under the input. |
 | **Look** | Accent and code colors with `/look`, terminal fonts with `/font`. |
 | **Skill manager** | Every skill and where it lives, with import and merge. |
-| **Agents** | Start several agents from one pane and follow each in its own tab: what it is doing, what it answered, a field to tell it something, a button to stop it. |
+| **Agents** | Start several agents from one pane and follow each in its own tab: what it is doing, what it answered, a field to tell it something, a button to stop it. Speak the task or attach files to it. While there are agent tabs, a button next to `?` opens the pane: a green dot while an agent works, a yellow one when a tab has news you have not looked at. |
+| **Links to places** | Claude is told to write every output folder, website, and folder it asks you to fill as a link you can click. Turn it off with the `linkRule` option. |
 | **Figma skill** | Claude knows how 1UP's `[figma1]` tags map to links, which of Figma's tools and skills to use, and how to connect Figma when it is not. |
 | **Agentation skill** | Claude knows what [Agentation](https://www.agentation.com/) is: how to read its feedback, its watch mode, and how to set it up when you ask. Nothing is installed into your project; it is only proposed for React web apps. |
 | **Extras** | The pixel mascot, a chime after long tasks, a friendlier question dialog. |
